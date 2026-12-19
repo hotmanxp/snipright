@@ -89,7 +89,24 @@ public extension NSImage {
     static func appIcon(at path: String, size: CGFloat = 16) -> NSImage {
         let icon = NSWorkspace.shared.icon(forFile: path)
         icon.size = NSSize(width: size, height: size)
-        return icon
+        // NSWorkspace 图标包含多档大尺寸表示，直接跨进程传给 Finder 会非常慢；
+        // 这里压成单张 2x 小位图，菜单里只需要 16pt。
+        let scale = max(2, NSScreen.main?.backingScaleFactor ?? 2)
+        let px = Int(ceil(size * scale))
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: px, pixelsHigh: px,
+                                         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                                         isPlanar: false, colorSpaceName: .deviceRGB,
+                                         bytesPerRow: 0, bitsPerPixel: 0) else { return icon }
+        rep.size = NSSize(width: size, height: size)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        icon.draw(in: NSRect(x: 0, y: 0, width: size, height: size),
+                  from: NSRect(origin: .zero, size: icon.size),
+                  operation: .sourceOver, fraction: 1)
+        NSGraphicsContext.restoreGraphicsState()
+        let small = NSImage(size: NSSize(width: size, height: size))
+        small.addRepresentation(rep)
+        return small
     }
 }
 
