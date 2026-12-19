@@ -26,7 +26,7 @@ enum ScreenCapturer {
         var images: [CGDirectDisplayID: CGImage] = [:]
         if hasPermission() {
             if #available(macOS 14.0, *) {
-                images = await captureViaScreenCaptureKit()
+                images = await captureViaScreenCaptureKit(screens: screens)
             }
             if images.isEmpty {
                 for screen in screens {
@@ -56,15 +56,18 @@ enum ScreenCapturer {
     }
 
     @available(macOS 14.0, *)
-    private static func captureViaScreenCaptureKit() async -> [CGDirectDisplayID: CGImage] {
+    private static func captureViaScreenCaptureKit(screens: [NSScreen]) async -> [CGDirectDisplayID: CGImage] {
         var result: [CGDirectDisplayID: CGImage] = [:]
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
             for display in content.displays {
                 let filter = SCContentFilter(display: display, excludingWindows: [])
+                let pixelSize = pixelSize(for: display, screens: screens)
                 let config = SCStreamConfiguration()
-                config.width = display.width
-                config.height = display.height
+                // 注意：SCDisplay.width/height 是“点”尺寸（如 1512×982），
+                // 直接填入会得到 1× 逻辑分辨率图（非视网膜）；这里使用物理像素尺寸（如 3024×1964）。
+                config.width = pixelSize.width
+                config.height = pixelSize.height
                 config.showsCursor = false
                 config.scalesToFit = false
                 config.captureResolution = .best
@@ -76,6 +79,29 @@ enum ScreenCapturer {
             NSLog("SnipRight: ScreenCaptureKit 截图失败：\(error)")
         }
         return result
+    }
+
+    /// 将 SCDisplay 的点尺寸换算为当前显示模式的物理像素尺寸（Retina 屏为点尺寸 × backingScaleFactor）
+    @available(macOS 14.0, *)
+    private static func pixelSize(for display: SCDisplay, screens: [NSScreen]) -> (width: Int, height: Int) {
+        var w = max(display.width, 1)
+        var h = max(display.height, 1)
+        if let mode = CGDisplayCopyDisplayMode(display.displayID), mode.pixelWidth > 0, mode.pixelHeight > 0 {
+            let sameOrientation = (mode.pixelWidth >= mode.pixelHeight) == (display.width >= display.height)
+            let mw = sameOrientation ? mode.pixelWidth : mode.pixelHeight
+            let mh = sameOrientation ? mode.pixelHeight : mode.pixelWidth
+            // SCDisplay 已是像素尺寸时不会再放大；仍是点尺寸时取显示模式的原生物理像素
+            if mw >= w && mh >= h {
+                w = mw
+                h = mh
+            }
+        }
+        if let screen = screens.first(where: { screenID($0) == display.displayID }) {
+            let scale = max(screen.backingScaleFactor, 1)
+            w = max(w, Int((CGFloat(display.width) * scale).rounded()))
+            h = max(h, Int((CGFloat(display.height) * scale).rounded()))
+        }
+        return (w, h)
     }
 
     private static func captureViaCLI() -> CGImage? {
