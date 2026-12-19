@@ -344,6 +344,7 @@ final class CommandExecutor {
 
     private func compress(paths: [String]) {
         var outputs: [URL] = []
+        var failed: [String] = []
         for path in paths {
             let src = URL(fileURLWithPath: path)
             let ext = src.pathExtension.isEmpty ? src.lastPathComponent : src.deletingPathExtension().lastPathComponent
@@ -354,14 +355,23 @@ final class CommandExecutor {
             do {
                 try process.run()
                 process.waitUntilExit()
-                if process.terminationStatus == 0 { outputs.append(dest) }
+                if process.terminationStatus == 0 {
+                    outputs.append(dest)
+                } else {
+                    try? FileManager.default.removeItem(at: dest)
+                    failed.append(src.lastPathComponent)
+                }
             } catch {
-                Dialogs.error("压缩失败：\(error.localizedDescription)")
+                try? FileManager.default.removeItem(at: dest)
+                failed.append(src.lastPathComponent)
             }
         }
         if !outputs.isEmpty {
             NSWorkspace.shared.activateFileViewerSelecting(outputs)
             Toast.show(outputs.count == 1 ? "已压缩为 \(outputs[0].lastPathComponent)" : "已压缩 \(outputs.count) 个项目")
+        }
+        if !failed.isEmpty {
+            Dialogs.error("压缩失败：\(failed.joined(separator: "、"))")
         }
     }
 
