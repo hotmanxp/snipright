@@ -51,13 +51,13 @@
 
 1. 构建（见下文）后执行 `./scripts/install.sh`，或手动：
    ```bash
-   cp -R build/SnipRight.app /Applications/
-   /usr/bin/pluginkit -a "/Applications/SnipRight.app/Contents/PlugIns/SnipRightFinder.appex"
+   cp -R build/SnipHelper.app /Applications/
+   /usr/bin/pluginkit -a "/Applications/SnipHelper.app/Contents/PlugIns/SnipRightFinder.appex"
    /usr/bin/pluginkit -e use -i com.snipright.app.finder
-   open /Applications/SnipRight.app
+   open /Applications/SnipHelper.app
    ```
-2. **启用访达扩展**：应用启动后状态栏出现取景框图标。打开「偏好设置 → 通用」，确认「访达右键扩展」显示“已启用”（否则点击「启用 Finder 扩展」/「重启访达」）。也可在「系统设置 → 通用 → 登录项与扩展 → 文件提供程序 / 访达扩展」中勾选 SnipRight。
-3. **屏幕录制权限**：首次按 `F1` 截图或取色时，按系统提示在「系统设置 → 隐私与安全性 → 录屏与系统录音」中打开 SnipRight 的开关（需触控 ID / 密码确认），然后重新启动 SnipRight。未授权前应用不会打开空白的截图遮罩。
+2. **启用访达扩展**：应用启动后状态栏出现取景框图标。打开「偏好设置 → 通用」，确认「访达右键扩展」显示“已启用”（否则点击「启用 Finder 扩展」/「重启访达」）。也可在「系统设置 → 通用 → 登录项与扩展 → 文件提供程序 / 访达扩展」中勾选 SnipHelper。
+3. **屏幕录制权限**：首次按 `F1` 截图或取色时，按系统提示在「系统设置 → 隐私与安全性 → 录屏与系统录音」中打开 SnipHelper 的开关（需触控 ID / 密码确认），然后重新启动 SnipHelper。未授权前应用不会打开空白的截图遮罩。
 4. 在访达中右键任意文件、文件夹或空白处即可看到 SnipRight 菜单；按 `⌥⌘M` 可在鼠标位置弹出当前选中项的快捷右键菜单。
 
 ## 构建
@@ -65,7 +65,7 @@
 环境要求：macOS 14.0+，命令行工具（Swift 6），可选 Xcode 与 [XcodeGen](https://github.com/yonaskolb/XcodeGen)。
 
 - **推荐：`./scripts/build.sh`**
-  直接调用 `swiftc` 编译主程序与访达扩展、组装 `build/SnipRight.app` 并 ad-hoc 签名（不需要同意 Xcode 许可协议，也不需要打开 Xcode）。若 `/Applications/Xcode.app` 存在则优先使用其工具链与 SDK，否则回退到 CommandLineTools。
+  直接调用 `swiftc` 编译单一主程序（SnipRight 功能 + CUA helper）与访达扩展、组装 `build/SnipHelper.app` 并 ad-hoc 签名（不需要同意 Xcode 许可协议，也不需要打开 Xcode）。若 `/Applications/Xcode.app` 存在则优先使用其工具链与 SDK，否则回退到 CommandLineTools。
 - **Xcode 工程（可选）**：
   ```bash
   xcodegen generate --spec project.yml   # 生成 SnipRight.xcodeproj
@@ -73,25 +73,27 @@
   ```
   工程配置见 `project.yml`：`SnipRight`（应用，非沙盒）嵌入 `SnipRightFinder`（访达扩展，启用 App Sandbox，`Resources/FinderExt.entitlements`）。
 
-## 内置 Computer Use 原生 helper（DSH CuaNative）
+## 单一 App：SnipHelper（SnipRight 功能 + CUA helper）
 
-SnipRight 仓库内嵌（vendored）了 DeepSeek Harness 0.3.0-rc.4 的 Computer Use macOS 原生 helper 源码（`Sources/CuaNative/`，归属与许可证见 `ThirdParty/CuaNative/`），`./scripts/build.sh` 会把它编译为 `dsh-cua-native` 并组装成嵌套 helper App 放进主 App：
+构建产物是单一 App `build/SnipHelper.app`（`./scripts/install.sh` 安装到 `/Applications/SnipHelper.app`，并移除旧 `/Applications/SnipRight.app`）。它同时包含：
+
+- 原 SnipRight 的截图 / 贴图 / 取色 / 右键助手功能（原 `Sources/App`、`Sources/Shared`），以及内嵌的访达扩展 `Contents/PlugIns/SnipRightFinder.appex`；
+- DeepSeek Harness 0.3.0-rc.4 的 Computer Use 原生 helper 源码（`Sources/CuaNative/`，归属与许可证见 `ThirdParty/CuaNative/`），以 `CuaNative` 静态模块并入同一个可执行文件。
+
+入口分发（`Sources/App/SnipHelperMain.swift`）：
+
+- 普通启动：运行 SnipRight 原有菜单栏应用；
+- 带 `--serve` / `--ensure-shared` 参数启动：运行 CUA helper（`CuaNativeMain.run()`）。
+
+DSH `cua-macos` provider 的 `helperPath` 指向主可执行文件即可：
 
 ```
-build/SnipRight.app/Contents/Helpers/SnipHelper.app/
-  Contents/Info.plist                 # com.snipright.app.sniphelper
-  Contents/MacOS/dsh-cua-native       # 可执行文件（Swift 6，macOS 14+）
-```
-
-DSH `cua-macos` provider 可用 `helperPath` 指向：
-
-```
-/Applications/SnipRight.app/Contents/Helpers/SnipHelper.app/Contents/MacOS/dsh-cua-native
+/Applications/SnipHelper.app/Contents/MacOS/SnipHelper
 ```
 
 （知伴 / opencc-web 的 `computer-use` 内置 mod 已默认探测该路径，见其 `packages/mods/computer-use/server.cjs`。）
 
-helper 首次被 DSH 启动时会把嵌套 App 复制到 `~/Library/Application Support/DeepSeek Harness/Computer Use/<runtimeKey>/SnipHelper.app` 并以独立 App 身份运行，因此首次使用需在「系统设置 → 隐私与安全性」中为 **SnipHelper** 授予「辅助功能」与「屏幕录制」权限。
+Bundle ID 保持 `com.snipright.app`（访达扩展为 `com.snipright.app.finder`）。`SnipHelper.app` 是独立顶层 `.app`，DSH 直接启动它，不会复制副本到 `~/Library/Application Support/DeepSeek Harness/Computer Use/`。首次使用需在「系统设置 → 隐私与安全性」中为 **SnipHelper** 授予「辅助功能」与「屏幕录制」权限。
 
 ## 项目结构
 
@@ -136,7 +138,7 @@ snipright/
 │   ├── gen_templates.py            生成 Office 模板
 │   └── make_icon.swift             绘制应用图标
 ├── project.yml                     XcodeGen 工程定义
-└── build/SnipRight.app             构建产物
+└── build/SnipHelper.app            构建产物（SnipRight 功能 + CUA helper）
 ```
 
 ## 实现要点

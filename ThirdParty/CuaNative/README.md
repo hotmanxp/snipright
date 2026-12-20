@@ -4,7 +4,7 @@
 
 - 来源：`https://github.com/hotmanxp/deepseek-harness`（同步自 DSH 上游）`packages/computer-use/cua-macos/native`
 - 同步提交：`a5a11142e4becdee612a14409f6f8311713d632d`（`dsh-v0.3.0-rc.4-264-ga5a11142e4`）
-- Swift 源码：`Sources/CuaNative/*.swift`（未修改）
+- Swift 源码：`Sources/CuaNative/*.swift`（仅 `Main.swift` 适配：去掉 `@main`，改为 `public enum CuaNativeMain { @MainActor public static func run() }`，由 `Sources/App/SnipHelperMain.swift` 按参数调用）
 - 归属与许可证：`upstream.json`、`LICENSE.cua-driver`、`LICENSE.computer-use-icon`、`protocol.schema.json`、`generate-protocol.ts`、`UPSTREAM-README.zh.md`
 
 ## 同步步骤
@@ -15,26 +15,24 @@ cp "$DSH"/Sources/CuaNative/*.swift Sources/CuaNative/
 cp "$DSH"/{upstream.json,LICENSE.*,protocol.schema.json,generate-protocol.ts,README.zh.md} ThirdParty/CuaNative/
 ```
 
-如果 `NativeProtocol.generated.swift` 或协议有变化，同时更新 `ThirdParty/CuaNative/protocol.schema.json` 与 `upstream.json`。
+同步后需重新应用 `Sources/CuaNative/Main.swift` 的适配（去掉 `@main`，导出 `CuaNativeMain.run()`）。如果 `NativeProtocol.generated.swift` 或协议有变化，同时更新 `ThirdParty/CuaNative/protocol.schema.json` 与 `upstream.json`。
 
 ## 构建后的结构
 
-`scripts/build.sh` 会把 CuaNative 编译为 `dsh-cua-native`，组装成嵌套 helper App：
+`scripts/build.sh` 把 CuaNative 编译成 Swift 6 静态模块 `CuaNative`（`build/obj/libCuaNative.a` + `CuaNative.swiftmodule`），与 SnipRight 的 `Sources/Shared`、`Sources/App` 一起链接进单一可执行文件，组装成单一 App：
 
 ```
-build/SnipRight.app/Contents/Helpers/SnipHelper.app/
-  Contents/Info.plist                      # bundle id: com.snipright.app.sniphelper
-  Contents/MacOS/dsh-cua-native            # 主程序
-  Contents/Resources/AppIcon.icns
-  Contents/Resources/LICENSE.*
+build/SnipHelper.app/
+  Contents/Info.plist                      # bundle id: com.snipright.app，显示名 SnipHelper
+  Contents/MacOS/SnipHelper                # 主程序（SnipRight 功能 + CUA helper 入口分发）
+  Contents/PlugIns/SnipRightFinder.appex   # 原访达扩展
+  Contents/Resources/...
 ```
 
-DSH 的 `cua-macos` provider 通过 `helperPath` 指向：
+`scripts/install.sh` 把它安装到 `/Applications/SnipHelper.app`（并移除旧 `/Applications/SnipRight.app`）。DSH 的 `cua-macos` provider 通过 `helperPath` 指向：
 
 ```
-/Applications/SnipRight.app/Contents/Helpers/SnipHelper.app/Contents/MacOS/dsh-cua-native
+/Applications/SnipHelper.app/Contents/MacOS/SnipHelper
 ```
 
-helper 首次被 DSH 启动时会把该嵌套 App 复制到
-`~/Library/Application Support/DeepSeek Harness/Computer Use/<runtimeKey>/SnipHelper.app`
-并以独立 App 身份运行（`StandaloneApplication` 的既有行为），因此需要在系统设置里给「SnipHelper」授予辅助功能与屏幕录制权限。
+`SnipHelper.app` 是独立顶层 `.app`，DSH 的 `StandaloneApplication` 会直接启动它（普通启动是 GUI，`--serve` / `--ensure-shared` 是 helper），不会复制副本到 `~/Library/Application Support/DeepSeek Harness/Computer Use/`。首次使用需在系统设置里给「SnipHelper」授予辅助功能与屏幕录制权限。

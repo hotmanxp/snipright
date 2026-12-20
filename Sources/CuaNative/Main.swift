@@ -4,8 +4,9 @@ import Foundation
 import Darwin
 import Dispatch
 
-@main enum CuaNativeMain {
-    @MainActor static func main() {
+public enum CuaNativeMain {
+    /// Computer Use helper 入口：由 SnipHelperMain 在 `--serve` / `--ensure-shared` 参数下调用。
+    @MainActor public static func run() {
         let arguments = Array(CommandLine.arguments.dropFirst())
         if arguments.first == "--serve" {
             do {
@@ -18,7 +19,7 @@ import Dispatch
                     withExtendedLifetime(server) { app.run() }
                 } catch {
                     do { try options.recordStartupFailure(error) }
-                    catch { fputs("dsh-cua-native: could not record startup failure: \(error)\n", stderr) }
+                    catch { fputs("SnipHelper: could not record startup failure: \(error)\n", stderr) }
                     fail(error)
                 }
             } catch { fail(error) }
@@ -44,7 +45,7 @@ import Dispatch
                                             "message": .string(diagnostic)])
             if let data = try? JSONEncoder().encode(failure) { try? FileHandle.standardOutput.write(contentsOf: data + Data([10])) }
         }
-        if let data = "dsh-cua-native: \(diagnostic)\n".data(using: .utf8) { try? FileHandle.standardError.write(contentsOf: data) }
+        if let data = "SnipHelper: \(diagnostic)\n".data(using: .utf8) { try? FileHandle.standardError.write(contentsOf: data) }
         exit(1)
     }
 }

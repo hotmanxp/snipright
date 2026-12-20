@@ -1,7 +1,6 @@
 #!/bin/bash
-# 构建 SnipRight.app（主 App + 访达扩展）
+# 构建 SnipHelper.app（单一 App：SnipRight 截图/右键助手 + 访达扩展 + DSH Computer Use 原生 helper）
 # 直接使用 swiftc 编译并组装 .app，不依赖 xcodebuild / Xcode 许可证。
-# （如已同意 Xcode 许可，也可用 `xcodegen generate && xcodebuild -project SnipRight.xcodeproj -scheme SnipRight build`）
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -20,15 +19,27 @@ if [ "$(uname -m)" = "x86_64" ]; then TARGET="x86_64-apple-macos14.0"; fi
 
 VERSION="1.0.0"
 BUILD_NUMBER="1"
-APP="build/SnipRight.app"
+APP="build/SnipHelper.app"
 APPEX="$APP/Contents/PlugIns/SnipRightFinder.appex"
-HELPER_APP="$APP/Contents/Helpers/SnipHelper.app"
 OBJ="build/obj"
 
 echo "==> 清理"
-rm -rf "$APP" "$OBJ"
+rm -rf "$APP" "$OBJ" build/SnipRight.app
 mkdir -p "$OBJ" "$APP/Contents/MacOS" "$APP/Contents/Resources/Templates"
 mkdir -p "$APPEX/Contents/MacOS"
+
+echo "==> 编译 CuaNative 模块（静态库）"
+# 与 DSH cua-macos 的 native/Package.swift 对齐：Swift 6 语言模式、macOS 14+。
+# 编译为 CuaNative 模块（Main.swift 去掉 @main，暴露 CuaNativeMain.run()），
+# 由主程序 SnipHelperMain 按 `--serve` / `--ensure-shared` 参数分发。
+"$SWIFTC" -O -swift-version 6 -parse-as-library -target "$TARGET" -sdk "$SDK" -plugin-path "$PLUG" \
+    -module-name CuaNative -emit-library -static \
+    -emit-module -emit-module-path "$OBJ/CuaNative.swiftmodule" \
+    $(find Sources/CuaNative -name '*.swift') \
+    -framework AppKit -framework ApplicationServices -framework Carbon -framework CoreFoundation \
+    -framework CoreGraphics -framework CryptoKit -framework ImageIO -framework ScreenCaptureKit \
+    -framework Security -framework UniformTypeIdentifiers \
+    -o "$OBJ/libCuaNative.a"
 
 compile_swift() {
     local module="$1"; shift
@@ -38,24 +49,15 @@ compile_swift() {
         -module-name "$module" "${extra[@]}" \
         -framework AppKit -framework SwiftUI -framework ScreenCaptureKit -framework Carbon \
         -framework ServiceManagement -framework CryptoKit -framework UniformTypeIdentifiers \
-        -framework QuickLookThumbnailing \
+        -framework QuickLookThumbnailing -framework ApplicationServices -framework CoreFoundation \
+        -framework CoreGraphics -framework ImageIO -framework Security \
         -o "$output"
 }
 
-echo "==> 编译主程序 SnipRight"
-compile_swift SnipRight "$OBJ/SnipRight" $(find Sources/Shared Sources/App -name '*.swift')
-cp "$OBJ/SnipRight" "$APP/Contents/MacOS/SnipRight"
-
-echo "==> 编译 Computer Use helper（CuaNative）"
-# 与 DSH cua-macos 的 native/Package.swift 对齐：Swift 6 语言模式、macOS 14+。
-# 使用独立编译（不放进主 App 的源文件列表），产物作为嵌套 helper App 放进 Contents/Helpers。
-"$SWIFTC" -O -swift-version 6 -parse-as-library -target "$TARGET" -sdk "$SDK" -plugin-path "$PLUG" \
-    -module-name CuaNative \
-    $(find Sources/CuaNative -name '*.swift') \
-    -framework AppKit -framework ApplicationServices -framework Carbon -framework CoreFoundation \
-    -framework CoreGraphics -framework CryptoKit -framework ImageIO -framework ScreenCaptureKit \
-    -framework Security -framework UniformTypeIdentifiers \
-    -o "$OBJ/dsh-cua-native"
+echo "==> 编译主程序 SnipHelper（含 SnipRight 功能 + CUA helper）"
+compile_swift SnipHelper "$OBJ/SnipHelper" -I "$OBJ" "$OBJ/libCuaNative.a" \
+    $(find Sources/Shared Sources/App -name '*.swift')
+cp "$OBJ/SnipHelper" "$APP/Contents/MacOS/SnipHelper"
 
 echo "==> 编译访达扩展 SnipRightFinder"
 "$SWIFTC" -O -target "$TARGET" -sdk "$SDK" -plugin-path "$PLUG" \
@@ -77,25 +79,18 @@ render_plist() {
 }
 
 echo "==> 组装 App Bundle"
-render_plist Resources/App-Info.plist "$APP/Contents/Info.plist" "SnipRight" "com.snipright.app" "SnipRight"
+render_plist Resources/App-Info.plist "$APP/Contents/Info.plist" "SnipHelper" "com.snipright.app" "SnipHelper"
 render_plist Resources/FinderExt-Info.plist "$APPEX/Contents/Info.plist" "SnipRightFinder" "com.snipright.app.finder" "SnipRightFinder"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 cp Resources/Templates/* "$APP/Contents/Resources/Templates/"
-
-echo "==> 组装 Computer Use helper App"
-mkdir -p "$HELPER_APP/Contents/MacOS" "$HELPER_APP/Contents/Resources"
-cp "$OBJ/dsh-cua-native" "$HELPER_APP/Contents/MacOS/dsh-cua-native"
-render_plist Resources/CuaHelper-Info.plist "$HELPER_APP/Contents/Info.plist" "dsh-cua-native" "com.snipright.app.sniphelper" "SnipHelper"
-cp Resources/AppIcon.icns "$HELPER_APP/Contents/Resources/AppIcon.icns"
-cp ThirdParty/CuaNative/LICENSE.cua-driver ThirdParty/CuaNative/LICENSE.computer-use-icon "$HELPER_APP/Contents/Resources/"
+cp ThirdParty/CuaNative/LICENSE.cua-driver ThirdParty/CuaNative/LICENSE.computer-use-icon "$APP/Contents/Resources/"
 
 echo "==> 签名（ad-hoc）"
-codesign --force --sign - --options runtime "$HELPER_APP" >/dev/null
 codesign --force --sign - --entitlements Resources/FinderExt.entitlements "$APPEX" >/dev/null
 codesign --force --sign - "$APP" >/dev/null
 codesign --verify --deep --strict "$APP" && echo "签名校验通过"
 
 echo ""
 echo "构建完成：$(pwd)/$APP"
-echo "安装：  cp -R \"$(pwd)/$APP\" /Applications/ && open /Applications/SnipRight.app"
+echo "安装：  ./scripts/install.sh"
