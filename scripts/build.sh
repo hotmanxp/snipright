@@ -22,6 +22,7 @@ VERSION="1.0.0"
 BUILD_NUMBER="1"
 APP="build/SnipRight.app"
 APPEX="$APP/Contents/PlugIns/SnipRightFinder.appex"
+HELPER_APP="$APP/Contents/Helpers/SnipHelper.app"
 OBJ="build/obj"
 
 echo "==> 清理"
@@ -44,6 +45,17 @@ compile_swift() {
 echo "==> 编译主程序 SnipRight"
 compile_swift SnipRight "$OBJ/SnipRight" $(find Sources/Shared Sources/App -name '*.swift')
 cp "$OBJ/SnipRight" "$APP/Contents/MacOS/SnipRight"
+
+echo "==> 编译 Computer Use helper（CuaNative）"
+# 与 DSH cua-macos 的 native/Package.swift 对齐：Swift 6 语言模式、macOS 14+。
+# 使用独立编译（不放进主 App 的源文件列表），产物作为嵌套 helper App 放进 Contents/Helpers。
+"$SWIFTC" -O -swift-version 6 -parse-as-library -target "$TARGET" -sdk "$SDK" -plugin-path "$PLUG" \
+    -module-name CuaNative \
+    $(find Sources/CuaNative -name '*.swift') \
+    -framework AppKit -framework ApplicationServices -framework Carbon -framework CoreFoundation \
+    -framework CoreGraphics -framework CryptoKit -framework ImageIO -framework ScreenCaptureKit \
+    -framework Security -framework UniformTypeIdentifiers \
+    -o "$OBJ/dsh-cua-native"
 
 echo "==> 编译访达扩展 SnipRightFinder"
 "$SWIFTC" -O -target "$TARGET" -sdk "$SDK" -plugin-path "$PLUG" \
@@ -71,7 +83,15 @@ printf 'APPL????' > "$APP/Contents/PkgInfo"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 cp Resources/Templates/* "$APP/Contents/Resources/Templates/"
 
+echo "==> 组装 Computer Use helper App"
+mkdir -p "$HELPER_APP/Contents/MacOS" "$HELPER_APP/Contents/Resources"
+cp "$OBJ/dsh-cua-native" "$HELPER_APP/Contents/MacOS/dsh-cua-native"
+render_plist Resources/CuaHelper-Info.plist "$HELPER_APP/Contents/Info.plist" "dsh-cua-native" "com.snipright.app.sniphelper" "SnipHelper"
+cp Resources/AppIcon.icns "$HELPER_APP/Contents/Resources/AppIcon.icns"
+cp ThirdParty/CuaNative/LICENSE.cua-driver ThirdParty/CuaNative/LICENSE.computer-use-icon "$HELPER_APP/Contents/Resources/"
+
 echo "==> 签名（ad-hoc）"
+codesign --force --sign - --options runtime "$HELPER_APP" >/dev/null
 codesign --force --sign - --entitlements Resources/FinderExt.entitlements "$APPEX" >/dev/null
 codesign --force --sign - "$APP" >/dev/null
 codesign --verify --deep --strict "$APP" && echo "签名校验通过"

@@ -73,6 +73,26 @@
   ```
   工程配置见 `project.yml`：`SnipRight`（应用，非沙盒）嵌入 `SnipRightFinder`（访达扩展，启用 App Sandbox，`Resources/FinderExt.entitlements`）。
 
+## 内置 Computer Use 原生 helper（DSH CuaNative）
+
+SnipRight 仓库内嵌（vendored）了 DeepSeek Harness 0.3.0-rc.4 的 Computer Use macOS 原生 helper 源码（`Sources/CuaNative/`，归属与许可证见 `ThirdParty/CuaNative/`），`./scripts/build.sh` 会把它编译为 `dsh-cua-native` 并组装成嵌套 helper App 放进主 App：
+
+```
+build/SnipRight.app/Contents/Helpers/SnipHelper.app/
+  Contents/Info.plist                 # com.snipright.app.sniphelper
+  Contents/MacOS/dsh-cua-native       # 可执行文件（Swift 6，macOS 14+）
+```
+
+DSH `cua-macos` provider 可用 `helperPath` 指向：
+
+```
+/Applications/SnipRight.app/Contents/Helpers/SnipHelper.app/Contents/MacOS/dsh-cua-native
+```
+
+（知伴 / opencc-web 的 `computer-use` 内置 mod 已默认探测该路径，见其 `packages/mods/computer-use/server.cjs`。）
+
+helper 首次被 DSH 启动时会把嵌套 App 复制到 `~/Library/Application Support/DeepSeek Harness/Computer Use/<runtimeKey>/SnipHelper.app` 并以独立 App 身份运行，因此首次使用需在「系统设置 → 隐私与安全性」中为 **SnipHelper** 授予「辅助功能」与「屏幕录制」权限。
+
 ## 项目结构
 
 ```
