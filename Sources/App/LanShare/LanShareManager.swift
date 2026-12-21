@@ -69,6 +69,10 @@ final class LanShareManager: NSObject, ObservableObject {
     private let deviceID: String
     private var config = LanShareConfig()
     private var appliedServiceKey = ""
+    private var didRestoreShared = false
+
+    private static let sharedPathsKey = "SnipRightLanSharedPaths"
+    private static let receiveImportKey = "SnipRightLanReceiveImportDone"
 
     private var urlSession: URLSession!
     private let sessionLock = NSLock()
@@ -134,6 +138,10 @@ final class LanShareManager: NSObject, ObservableObject {
 
     private func _applyConfig(_ newConfig: LanShareConfig) {
         config = newConfig
+        if !didRestoreShared {
+            didRestoreShared = true
+            restoreSharedItems()
+        }
         updateServerMetadata()
         let port = LanShareUtils.clampedPort(newConfig.port)
         let name = LanShareUtils.displayDeviceName(configured: newConfig.deviceName)
@@ -213,6 +221,7 @@ final class LanShareManager: NSObject, ObservableObject {
         }
         if changed {
             server.updateItems(sharedItems)
+            persistSharedPaths()
         }
         return changed
     }
@@ -220,11 +229,40 @@ final class LanShareManager: NSObject, ObservableObject {
     func removeShared(id: String) {
         sharedItems.removeAll { $0.id == id }
         server.updateItems(sharedItems)
+        persistSharedPaths()
     }
 
     func clearShared() {
         sharedItems.removeAll()
         server.updateItems(sharedItems)
+        persistSharedPaths()
+    }
+
+    /// 把共享列表路径写入 UserDefaults，重启 App 后仍保留
+    private func persistSharedPaths() {
+        UserDefaults.standard.set(sharedItems.map { $0.url.path }, forKey: Self.sharedPathsKey)
+    }
+
+    /// App 启动时恢复上次的共享列表；首次升级时把接收目录里已收到的文件补进共享列表
+    private func restoreSharedItems() {
+        let defaults = UserDefaults.standard
+        let saved = defaults.stringArray(forKey: Self.sharedPathsKey) ?? []
+        addShared(saved.map { URL(fileURLWithPath: $0) })
+
+        if !defaults.bool(forKey: Self.receiveImportKey) {
+            defaults.set(true, forKey: Self.receiveImportKey)
+            let dir = URL(fileURLWithPath: SharedUtils.expandPath(config.receiveFolder), isDirectory: true)
+            if let entries = try? FileManager.default.contentsOfDirectory(
+                at: dir, includingPropertiesForKeys: [.contentModificationDateKey], options: [.skipsHiddenFiles]) {
+                let sorted = entries.sorted { a, b in
+                    let da = (try? a.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                    let db = (try? b.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                    return da > db
+                }
+                addShared(Array(sorted.prefix(50)))
+            }
+        }
+        persistSharedPaths()
     }
 
     func revealShared(_ item: LanSharedItem) {
