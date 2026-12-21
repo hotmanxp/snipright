@@ -18,16 +18,23 @@ final class LanShareWindowController: NSObject, NSWindowDelegate {
                 .environmentObject(ConfigModel.shared)
                 .environmentObject(LanShareManager.shared)
             let controller = NSHostingController(rootView: root)
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 780, height: 660),
+            let visible = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+            let targetW = min(940, visible.width - 48)
+            let targetH = min(780, visible.height - 48)
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: targetW, height: targetH),
                              styleMask: [.titled, .closable, .miniaturizable, .resizable],
                              backing: .buffered, defer: false)
             w.title = "局域网传输"
             w.contentViewController = controller
             w.isReleasedWhenClosed = false
-            w.minSize = NSSize(width: 700, height: 540)
+            w.minSize = NSSize(width: 800, height: 620)
             w.setFrameAutosaveName("SnipRightLanShareWindow")
+            // 之前保存的窗口较小时自动放大到舒适尺寸
+            if w.frame.width < 880 || w.frame.height < 700 {
+                w.setContentSize(NSSize(width: targetW, height: targetH))
+                w.center()
+            }
             w.delegate = self
-            w.center()
             window = w
         }
         NSApp.setActivationPolicy(.regular)
@@ -87,7 +94,7 @@ struct LanShareView: View {
             .padding(20)
         }
         .background(Color(nsColor: .windowBackgroundColor))
-        .frame(minWidth: 700, minHeight: 540)
+        .frame(minWidth: 780, minHeight: 600)
     }
 
     private var footerNote: some View {
