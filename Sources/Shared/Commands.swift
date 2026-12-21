@@ -28,6 +28,9 @@ public enum MainCommand: Codable, Equatable {
     case toggleSystemHiddenFiles
     case reveal(paths: [String])
     case chooseFiles
+    // 局域网传输
+    case lanShare(paths: [String])
+    case lanSend(paths: [String])
 
     // 应用内功能
     case snip
@@ -35,6 +38,7 @@ public enum MainCommand: Codable, Equatable {
     case pickColor
     case showHistory
     case showSettings
+    case showLanShare
     case showQuickMenu
     case closeAllPins
     case resetPinClickThrough
@@ -45,7 +49,7 @@ public enum MainCommand: Codable, Equatable {
         switch self {
         case .copyTo, .embedFolder, .unembedFolder, .compress, .decompress, .fileHash,
              .showInfo, .convertImage, .setWallpaper, .trash, .setIcon, .resetIcon, .lock,
-             .hideFiles, .unhideFiles:
+             .hideFiles, .unhideFiles, .lanShare, .lanSend:
             return true
         default:
             return false

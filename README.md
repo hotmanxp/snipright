@@ -47,6 +47,22 @@
 
 所有菜单项均可在「偏好设置 → 右键菜单」中开关与调整顺序。
 
+### 三、局域网文件共享与传输（手机扫码互传）
+
+**入口**：访达右键菜单 / 菜单栏菜单 →「局域网传输」子菜单（共享所选文件、发送所选文件到设备、打开局域网传输…）、`snipright://lanshare`，或偏好设置 →「局域网传输」。
+
+| 功能 | 说明 |
+| --- | --- |
+| 网页共享 | 开启后在本机启动 HTTP 服务，同一 Wi-Fi 下的手机 / 电脑用浏览器即可访问共享页面，在线下载共享的文件与文件夹（文件夹自动打包为 ZIP） |
+| 手机扫码打开 | 传输窗口的「共享服务」卡片显示二维码，手机相机 / 微信扫一扫即打开共享网页（无需输入网址） |
+| 手机上传到 Mac | 网页支持选择文件或直接拖拽上传，可设置「自动接收」或每次弹窗确认，文件保存到接收目录（默认 `~/Downloads/SnipRight 接收`，重名自动加序号） |
+| 共享文件列表 | 拖放文件 / 文件夹到窗口，或在访达右键「共享所选文件」；支持移除、清空、在访达中显示 |
+| 附近设备互传 | 通过 Bonjour（`_snipshare._tcp`）自动发现同网段运行 SnipRight 的 Mac，可把文件 / 文件夹（自动压缩为 ZIP）点对点发送给对方，对方自动接收或确认 |
+| 传输记录 | 显示发送 / 接收 / 分享下载记录、进度与结果，可打开接收文件夹、清空已结束记录 |
+| 安全提示 | 仅在局域网内提供 HTTP 访问，无公网暴露；关闭开关即停止服务与广播 |
+
+相关设置（偏好设置 →「局域网传输」）：开启开关、设备名称（显示给其他设备）、端口（默认 `39271`，1024–65535）、接收文件夹、允许局域网设备发送文件、自动接收文件。
+
 ## 安装与首次使用
 
 1. 构建（见下文）后执行 `./scripts/install.sh`，或手动：
@@ -59,6 +75,7 @@
 2. **启用访达扩展**：应用启动后状态栏出现取景框图标。打开「偏好设置 → 通用」，确认「访达右键扩展」显示“已启用”（否则点击「启用 Finder 扩展」/「重启访达」）。也可在「系统设置 → 通用 → 登录项与扩展 → 文件提供程序 / 访达扩展」中勾选 SnipHelper。
 3. **屏幕录制权限**：首次按 `F1` 截图或取色时，按系统提示在「系统设置 → 隐私与安全性 → 录屏与系统录音」中打开 SnipHelper 的开关（需触控 ID / 密码确认），然后重新启动 SnipHelper。未授权前应用不会打开空白的截图遮罩。
 4. 在访达中右键任意文件、文件夹或空白处即可看到 SnipRight 菜单；按 `⌥⌘M` 可在鼠标位置弹出当前选中项的快捷右键菜单。
+5. **本地网络权限**：首次开启「局域网传输」时，macOS 会请求「本地网络」访问权限（用于 Bonjour 广播与接受局域网连接），请点「允许」；若误点拒绝，可在「系统设置 → 隐私与安全性 → 本地网络」中重新打开 SnipHelper 的开关。
 
 ## 构建
 
@@ -113,6 +130,13 @@ snipright/
 │   │   ├── HotKeyManager.swift     Carbon 全局热键
 │   │   ├── CommandExecutor.swift   所有右键指令的具体实现（含哈希、压缩、图标、壁纸、锁定等）
 │   │   ├── Dialogs.swift / Toast.swift     弹窗、输入框、顶部提示
+│   │   ├── LanShare/               局域网文件共享与传输
+│   │   │   ├── LanShareServer.swift        NWListener 微型 HTTP 服务 + Bonjour 广播（网页、下载、上传接口）
+│   │   │   ├── LanShareWebPage.swift       手机 / 桌面浏览器自适应网页（内嵌 HTML / CSS / JS）
+│   │   │   ├── LanShareBrowser.swift       NWBrowser 发现附近设备并解析主机与端口
+│   │   │   ├── LanShareManager.swift       总控：服务启停、共享列表、接收审批、发送队列、传输记录
+│   │   │   ├── LanShareWindow.swift        传输窗口（共享服务、二维码、共享文件、附近设备、传输记录）
+│   │   │   └── LanShareUtils.swift         二维码、网络地址、文件名清洗、ZIP 压缩与 UTF-8 标志位修复等
 │   │   ├── Capture/
 │   │   │   ├── ScreenCapture.swift          ScreenCaptureKit 截图 + 像素 / 窗口采样 + 放大镜绘制
 │   │   │   ├── CaptureModels.swift          标注模型与离屏合成（CaptureRenderer / AnnotationRenderer）
@@ -124,9 +148,10 @@ snipright/
 │   │   │   ├── HistoryStore.swift / HistoryWindow.swift  截图历史
 │   │   └── UI/
 │   │       ├── ConfigModel.swift            ObservableObject 配置模型
-│   │       ├── SettingsWindow.swift         偏好设置窗口（10 个分页）
+│   │       ├── SettingsWindow.swift         偏好设置窗口（11 个分页）
 │   │       ├── SettingsViewsBasic.swift     通用 / 右键菜单 / 新建文件
 │   │       ├── SettingsViewsLists.swift     常用目录 / 常用 APP / 脚本 / 编辑器与终端
+│   │       ├── SettingsViewsLan.swift       局域网传输设置
 │   │       └── SettingsViewsCapture.swift   截图与贴图 / 快捷键 / 关于
 ├── Resources/
 │   ├── App-Info.plist / FinderExt-Info.plist
@@ -149,12 +174,18 @@ snipright/
 - **贴图窗口**：`PinWindow`（无边框、置顶、可成为 key window）；鼠标穿透用 `ignoresMouseEvents`；≥3 张贴图时自动降低非活跃贴图透明度。
 - **全局热键**：Carbon `RegisterEventHotKey`，默认 F1 截图、F3 贴图剪贴板、⌥⌘C 取色、⌥⌘M 快速右键菜单，可在偏好设置中重新录制。
 - **右键菜单顺序**：`MenuConfig.normalize()` 自动把编辑器项插入「常用脚本」后、终端项插入「颜色拾取」后，与右键助手默认顺序一致；用户可上下移动或禁用任意项。
+- **局域网 HTTP 服务**：`LanShareServer` 用 Network.framework 的 `NWListener` 实现极简 HTTP/1.1（每连接独立队列，支持并发与 `Expect: 100-continue`）。路由：`GET /` 网页、`/api/info`、`/api/items`、`/download/<id>`（流式下载，文件夹用 `ditto` 打包为临时 ZIP 后下载）、`POST /api/upload` 与 `/api/receive`（裸 body + `Content-Length`，流式写入临时文件，上限 100GB，超限 413、未允许上传 403）。下载响应带 `Content-Disposition` 的 ASCII 回退名与 RFC 5987 `filename*`，中文文件名不乱码。
+- **手机网页与二维码**：网页内嵌在 `LanShareWebPage.html`（移动端 viewport、深色模式自适应、下载列表、XHR 上传进度、上传后自动刷新列表）；二维码用 CoreImage `CIQRCodeGenerator` 现场生成，内容为 `http://<局域网IP>:<端口>/`，扫码即打开网页。`LanShareUtils.localIPv4Addresses` 通过 `getifaddrs` 过滤虚拟网卡并优先 `en*` 地址。
+- **附近设备发现**：服务端用 `NWListener.Service(name:type:domain:txtRecord:)` 广播 `_snipshare._tcp`（TXT 含设备 `id` 与版本）；`LanShareBrowser` 用 `NWBrowser(.bonjourWithTXTRecord:)` 发现设备，再对目标发起临时 `NWConnection` 探测，从 `currentPath?.remoteEndpoint` 取主机与端口（去掉 `%en0` 等 zone 后缀），失败 6 秒重试。
+- **发送与接收**：发送用 `URLSession.uploadTask(with:fromFile:)` 向对方 `/api/upload` POST（请求超时 600 秒，进度节流 0.12 秒）；文件夹先由 `ditto` 压缩，随后 `LanShareUtils.markZipUTF8` 补写 ZIP 通用标志位 bit 11（ditto 不设置该位，Windows / Android 解压中文名会乱码）。接收端把 body 流式写入临时文件，完成后由 `LanShareManager` 按「自动接收 / 弹窗确认」移动到接收目录（`SharedUtils.uniqueURL` 重名加序号）并返回 `{"ok":true,"saved":"文件名"}`；拒绝返回 403。
+- **局域网配置**：`LanShareConfig` 存于 `config.json` 的 `lanShare` 字段（`enabled`、`deviceName`、`port`、`receiveFolder`、`allowUpload`、`autoAccept`），`Models.normalize()` 将端口钳制在 1024–65535；`AppDelegate.applyConfig` 每次配置变化时按 `on|name|port` 键防抖启停服务。
 
 ## 配置与数据
 
-- 配置：`~/Library/Application Support/SnipRight/config.json`（通用、菜单顺序与开关、模板、常用目录、APP、脚本、编辑器、终端、截图与热键）
+- 配置：`~/Library/Application Support/SnipRight/config.json`（通用、菜单顺序与开关、模板、常用目录、APP、脚本、编辑器、终端、截图与热键、局域网传输）
 - 截图历史：`~/Library/Application Support/SnipRight/History/`
 - 截图保存目录：默认 `~/Desktop/snapshot/`
+- 局域网接收目录：默认 `~/Downloads/SnipRight 接收/`（可在偏好设置中修改）；设备 ID 存于 `UserDefaults` 键 `SnipRightLanDeviceID`
 
 ## URL Scheme（自动化 / 快捷指令）
 
@@ -166,7 +197,8 @@ snipright/
 | `snipright://pin` | 贴图剪贴板中的图片 |
 | `snipright://color` | 开始取色 |
 | `snipright://history` | 打开截图历史 |
-| `snipright://settings`（可加 `?tab=capture` / `shortcuts` / `menuItems` / `templates` / `folders` / `apps` / `scripts` / `launchers` / `general` / `about`） | 打开偏好设置并定位分页 |
+| `snipright://lanshare` | 打开「局域网传输」窗口（含手机扫码地址） |
+| `snipright://settings`（可加 `?tab=capture` / `lanShare` / `shortcuts` / `menuItems` / `templates` / `folders` / `apps` / `scripts` / `launchers` / `general` / `about`） | 打开偏好设置并定位分页 |
 | `snipright://menu` | 在鼠标位置弹出快速右键菜单 |
 | `snipright://fullscreen?action=save\|copy\|pin` | 全屏截图并保存 / 复制 / 贴图 |
 | `snipright://cancel` | 取消当前截图 / 取色会话 |
@@ -180,3 +212,4 @@ snipright/
 - 应用为本机 ad-hoc 签名，系统录屏权限绑定二进制哈希：重新编译安装后需执行 `tccutil reset ScreenCapture com.snipright.app` 并重新授权录屏。
 - 首次打开「快速菜单」或状态栏右键菜单时，macOS 可能弹出“访问桌面 / 文稿 / 下载文件夹”的授权提示，点“允许”即可（用于列出常用目录内容）。
 - 「进入 Sublime Text」等默认项即使本机未安装该应用也会保留（与右键助手一致），可在偏好设置中禁用或替换。
+- 局域网传输仅使用 HTTP（无加密），适用于家庭 / 办公信任局域网；请勿在公共 Wi-Fi 下长期开启。手机与 Mac 需处于同一网段（部分路由器的「AP 隔离 / 访客网络」会阻止互相访问；macOS 防火墙若设置为阻止所有传入连接，也会导致手机打不开页面）。手机扫码后若打不开页面，请确认 Mac 当前 IP 与传输窗口中显示的地址一致（切换 Wi-Fi 后会自动刷新）。

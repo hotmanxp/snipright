@@ -74,6 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let distributedObserver {
             DistributedNotificationCenter.default().removeObserver(distributedObserver)
         }
+        LanShareManager.shared.shutdown()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -92,6 +93,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let config = ConfigModel.shared.config
         updateStatusItem(show: config.general.showMenuBarIcon)
         applyActivationPolicy()
+        LanShareManager.shared.applyConfig(config.lanShare)
         HotKeyManager.shared.updateHotkeys(config.hotkeys, handlers: [
             .snip: { CaptureSession.shared.start() },
             .pin: { PinManager.shared.pinFromClipboard() },
@@ -152,6 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         addCommandItem(menu, title: "截图历史…", symbol: "photo.on.rectangle.angled", command: .showHistory)
         addCommandItem(menu, title: "颜色拾取", symbol: "eyedropper",
                        shortcut: HotkeyFormatter.string(for: config.hotkeys.colorPicker), command: .pickColor)
+        addCommandItem(menu, title: "局域网传输…", symbol: "antenna.radiowaves.left.and.right", command: .showLanShare)
 
         let pins = PinManager.shared.pins
         if !pins.isEmpty {
@@ -274,6 +277,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case "pin": PinManager.shared.pinFromClipboard()
         case "color": ColorPickerSession.shared.start()
         case "history": HistoryWindowController.shared.show()
+        case "lanshare": LanShareWindowController.shared.show()
         case "settings":
             let tab = url.queryValue("tab").flatMap { SettingsTab(rawValue: $0) }
             SettingsWindowController.shared.show(tab: tab)

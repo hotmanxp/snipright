@@ -49,6 +49,7 @@ compile_swift() {
         -module-name "$module" "${extra[@]}" \
         -framework AppKit -framework SwiftUI -framework ScreenCaptureKit -framework Carbon \
         -framework ServiceManagement -framework CryptoKit -framework UniformTypeIdentifiers \
+        -framework Network -framework CoreImage \
         -framework QuickLookThumbnailing -framework ApplicationServices -framework CoreFoundation \
         -framework CoreGraphics -framework ImageIO -framework Security \
         -o "$output"

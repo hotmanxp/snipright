@@ -63,6 +63,8 @@ public final class MenuBuilder {
             return iconToolsItem()
         case "colorPicker":
             return makeItem(title: "颜色拾取", symbol: "eyedropper", command: .pickColor)
+        case "lanShare":
+            return lanShareItem()
         case "copyPath":
             let paths = targetPaths
             return makeItem(title: "拷贝路径", symbol: "doc.on.doc",
@@ -223,6 +225,19 @@ public final class MenuBuilder {
                      command: .runScript(id: script.id, paths: targetPaths))
         }
         return submenuItem(title: "常用脚本", symbol: "chevron.left.forwardslash.chevron.right", items: items)
+    }
+
+    private func lanShareItem() -> NSMenuItem {
+        let count = context.targets.count
+        let share = makeItem(title: context.isSelection ? "共享所选文件（\(count)）" : "共享所选文件",
+                             symbol: "square.and.arrow.up", command: .lanShare(paths: targetPaths),
+                             enabled: context.isSelection)
+        let send = makeItem(title: "发送所选文件到设备…", symbol: "paperplane",
+                            command: .lanSend(paths: targetPaths), enabled: context.isSelection)
+        let open = makeItem(title: "打开局域网传输…", symbol: "antenna.radiowaves.left.and.right",
+                            command: .showLanShare)
+        return submenuItem(title: "局域网传输", symbol: "antenna.radiowaves.left.and.right",
+                           items: [share, send, .separator(), open])
     }
 
     private func iconToolsItem() -> NSMenuItem {

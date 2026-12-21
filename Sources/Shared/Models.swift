@@ -213,7 +213,7 @@ public struct MenuConfig: Codable, Equatable {
 
     public static let staticKeys: [String] = [
         "newFile", "commonFolders", "commonApps", "commonScripts",
-        "iconTools", "colorPicker", "copyPath", "copyName",
+        "iconTools", "colorPicker", "lanShare", "copyPath", "copyName",
         "hideFiles", "unhideFiles", "moreTools",
     ]
 
@@ -229,6 +229,7 @@ public struct MenuConfig: Codable, Equatable {
         case "commonScripts": return "常用脚本"
         case "iconTools": return "文件(夹)图标"
         case "colorPicker": return "颜色拾取"
+        case "lanShare": return "局域网传输"
         case "copyPath": return "拷贝路径"
         case "copyName": return "复制文件(夹)名"
         case "hideFiles": return "隐藏全部文件"
@@ -308,6 +309,25 @@ public struct CaptureConfig: Codable, Equatable {
     public var showHoverWindow = true
 }
 
+// MARK: - 局域网传输
+
+public struct LanShareConfig: Codable, Equatable {
+    /// 是否开启局域网文件共享与传输服务
+    public var enabled = false
+    /// 在其他设备上显示的名称（留空则使用电脑名称）
+    public var deviceName = ""
+    /// HTTP 服务端口（1024–65535）
+    public var port = 39271
+    /// 接收到的文件保存目录
+    public var receiveFolder = "~/Downloads/SnipRight 接收"
+    /// 允许局域网内的设备（网页 / 其他 SnipRight）向本机发送文件
+    public var allowUpload = true
+    /// 自动接收文件；关闭后每次接收前都会询问
+    public var autoAccept = true
+
+    public init() {}
+}
+
 // MARK: - 总配置
 
 public struct AppConfig: Codable, Equatable {
@@ -321,8 +341,26 @@ public struct AppConfig: Codable, Equatable {
     public var terminals: [LauncherEntry] = []
     public var capture = CaptureConfig()
     public var hotkeys = HotkeyConfig()
+    public var lanShare = LanShareConfig()
 
     public init() {}
+
+    /// 容错解码：旧版本 config.json 缺少新增字段时回退到默认值，避免整份配置被重置
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let fallback = AppConfig.makeDefault()
+        general = try container.decodeIfPresent(GeneralConfig.self, forKey: .general) ?? GeneralConfig()
+        menu = try container.decodeIfPresent(MenuConfig.self, forKey: .menu) ?? MenuConfig()
+        templates = try container.decodeIfPresent([FileTemplate].self, forKey: .templates) ?? FileTemplate.defaults
+        commonFolders = try container.decodeIfPresent([CommonFolder].self, forKey: .commonFolders) ?? fallback.commonFolders
+        commonApps = try container.decodeIfPresent([CommonApp].self, forKey: .commonApps) ?? fallback.commonApps
+        scripts = try container.decodeIfPresent([CommonScript].self, forKey: .scripts) ?? fallback.scripts
+        editors = try container.decodeIfPresent([LauncherEntry].self, forKey: .editors) ?? fallback.editors
+        terminals = try container.decodeIfPresent([LauncherEntry].self, forKey: .terminals) ?? fallback.terminals
+        capture = try container.decodeIfPresent(CaptureConfig.self, forKey: .capture) ?? CaptureConfig()
+        hotkeys = try container.decodeIfPresent(HotkeyConfig.self, forKey: .hotkeys) ?? HotkeyConfig()
+        lanShare = try container.decodeIfPresent(LanShareConfig.self, forKey: .lanShare) ?? LanShareConfig()
+    }
 
     public static func makeDefault() -> AppConfig {
         var config = AppConfig()
@@ -346,10 +384,10 @@ public struct AppConfig: Codable, Equatable {
             result.append(key)
             seen.insert(key)
         }
-        // 规范顺序：新建/常用 → 编辑器 → 图标/取色 → 终端 → 拷贝/隐藏/更多
+        // 规范顺序：新建/常用 → 编辑器 → 图标/取色/局域网 → 终端 → 拷贝/隐藏/更多
         let canonical: [String] =
             ["newFile", "commonFolders", "commonApps", "commonScripts"] + editorKeys +
-            ["iconTools", "colorPicker"] + terminalKeys +
+            ["iconTools", "colorPicker", "lanShare"] + terminalKeys +
             ["copyPath", "copyName", "hideFiles", "unhideFiles", "moreTools"]
         for key in canonical where !seen.contains(key) {
             // 找到规范顺序中前一个已在 result 中的键，插到它后面；否则插到最前
@@ -370,6 +408,8 @@ public struct AppConfig: Codable, Equatable {
             seen.insert(key)
         }
         menu.order = result
+        // 规范化局域网端口
+        if lanShare.port < 1024 || lanShare.port > 65535 { lanShare.port = 39271 }
     }
 
     // MARK: 默认数据

@@ -38,6 +38,12 @@
 	<string>SnipRight 需要在你选择的文稿目录中新建文件、管理右键菜单项目。</string>
 	<key>NSDownloadsFolderUsageDescription</key>
 	<string>SnipRight 需要在你选择的下载目录中新建文件、管理右键菜单项目。</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>SnipRight 需要在本地网络中共享和传输文件：开启「局域网传输」后，同一 Wi-Fi 下的手机或电脑可以通过浏览器访问你的共享文件，也可以向这台 Mac 发送文件，多台 Mac 之间可直接互传。</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_snipshare._tcp</string>
+	</array>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

@@ -47,6 +47,8 @@ targets:
       - target: SnipRightFinder
         embed: true
         codeSign: true
+      - sdk: Network.framework
+      - sdk: CoreImage.framework
 
   SnipRightFinder:
     type: app-extension

@@ -90,6 +90,10 @@ final class CommandExecutor {
             NSWorkspace.shared.activateFileViewerSelecting(paths.map { URL(fileURLWithPath: $0) })
         case .chooseFiles:
             chooseFilesAndReveal()
+        case .lanShare(let paths):
+            shareToLan(paths: paths)
+        case .lanSend(let paths):
+            sendToLan(paths: paths)
         case .snip:
             CaptureSession.shared.start()
         case .pinClipboard:
@@ -100,6 +104,8 @@ final class CommandExecutor {
             HistoryWindowController.shared.show()
         case .showSettings:
             SettingsWindowController.shared.show()
+        case .showLanShare:
+            LanShareWindowController.shared.show()
         case .showQuickMenu:
             AppDelegate.shared?.showQuickMenu()
         case .closeAllPins:
@@ -594,5 +600,29 @@ final class CommandExecutor {
         if !urls.isEmpty {
             NSWorkspace.shared.activateFileViewerSelecting(urls)
         }
+    }
+
+    // MARK: - 局域网传输
+
+    private func ensureLanShareEnabled() {
+        if !ConfigModel.shared.config.lanShare.enabled {
+            ConfigModel.shared.mutate { $0.lanShare.enabled = true }
+        }
+    }
+
+    private func shareToLan(paths: [String]) {
+        let urls = paths.map { URL(fileURLWithPath: $0) }.filter { FileManager.default.fileExists(atPath: $0.path) }
+        guard !urls.isEmpty else { return }
+        ensureLanShareEnabled()
+        LanShareManager.shared.share(urls)
+        LanShareWindowController.shared.show()
+    }
+
+    private func sendToLan(paths: [String]) {
+        let urls = paths.map { URL(fileURLWithPath: $0) }.filter { FileManager.default.fileExists(atPath: $0.path) }
+        guard !urls.isEmpty else { return }
+        ensureLanShareEnabled()
+        LanShareManager.shared.prepareSend(paths: urls.map { $0.path })
+        LanShareWindowController.shared.show()
     }
 }
