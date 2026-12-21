@@ -55,7 +55,7 @@
 | --- | --- |
 | 网页共享 | 开启后在本机启动 HTTP 服务，同一 Wi-Fi 下的手机 / 电脑用浏览器即可访问共享页面，在线下载共享的文件与文件夹（文件夹自动打包为 ZIP） |
 | 手机扫码打开 | 传输窗口的「共享服务」卡片显示二维码，手机相机 / 微信扫一扫即打开共享网页（无需输入网址） |
-| 手机上传到 Mac | 网页支持选择文件或直接拖拽上传，可设置「自动接收」或每次弹窗确认，文件保存到接收目录（默认 `~/Downloads/SnipRight 接收`，重名自动加序号） |
+| 手机上传到 Mac | 网页支持选择文件或直接拖拽上传，可设置「自动接收」或每次弹窗确认，文件保存到接收目录（默认 `~/Downloads/SnipRight 接收`，重名自动加序号），并自动加入「共享的文件」列表（网页同步可见、可再下载） |
 | 共享文件列表 | 拖放文件 / 文件夹到窗口，或在访达右键「共享所选文件」；支持移除、清空、在访达中显示 |
 | 附近设备互传 | 通过 Bonjour（`_snipshare._tcp`）自动发现同网段运行 SnipRight 的 Mac，可把文件 / 文件夹（自动压缩为 ZIP）点对点发送给对方，对方自动接收或确认 |
 | 传输记录 | 显示发送 / 接收 / 分享下载记录、进度与结果，可打开接收文件夹、清空已结束记录 |
@@ -177,7 +177,7 @@ snipright/
 - **局域网 HTTP 服务**：`LanShareServer` 用 Network.framework 的 `NWListener` 实现极简 HTTP/1.1（每连接独立队列，支持并发与 `Expect: 100-continue`）。路由：`GET /` 网页、`/api/info`、`/api/items`、`/download/<id>`（流式下载，文件夹用 `ditto` 打包为临时 ZIP 后下载）、`POST /api/upload` 与 `/api/receive`（裸 body + `Content-Length`，流式写入临时文件，上限 100GB，超限 413、未允许上传 403）。下载响应带 `Content-Disposition` 的 ASCII 回退名与 RFC 5987 `filename*`，中文文件名不乱码。
 - **手机网页与二维码**：网页内嵌在 `LanShareWebPage.html`（移动端 viewport、深色模式自适应、下载列表、XHR 上传进度、上传后自动刷新列表）；二维码用 CoreImage `CIQRCodeGenerator` 现场生成，内容为 `http://<局域网IP>:<端口>/`，扫码即打开网页。`LanShareUtils.localIPv4Addresses` 通过 `getifaddrs` 过滤虚拟网卡并优先 `en*` 地址。
 - **附近设备发现**：服务端用 `NWListener.Service(name:type:domain:txtRecord:)` 广播 `_snipshare._tcp`（TXT 含设备 `id` 与版本）；`LanShareBrowser` 用 `NWBrowser(.bonjourWithTXTRecord:)` 发现设备，再对目标发起临时 `NWConnection` 探测，从 `currentPath?.remoteEndpoint` 取主机与端口（去掉 `%en0` 等 zone 后缀），失败 6 秒重试。
-- **发送与接收**：发送用 `URLSession.uploadTask(with:fromFile:)` 向对方 `/api/upload` POST（请求超时 600 秒，进度节流 0.12 秒）；文件夹先由 `ditto` 压缩，随后 `LanShareUtils.markZipUTF8` 补写 ZIP 通用标志位 bit 11（ditto 不设置该位，Windows / Android 解压中文名会乱码）。接收端把 body 流式写入临时文件，完成后由 `LanShareManager` 按「自动接收 / 弹窗确认」移动到接收目录（`SharedUtils.uniqueURL` 重名加序号）并返回 `{"ok":true,"saved":"文件名"}`；拒绝返回 403。
+- **发送与接收**：发送用 `URLSession.uploadTask(with:fromFile:)` 向对方 `/api/upload` POST（请求超时 600 秒，进度节流 0.12 秒）；文件夹先由 `ditto` 压缩，随后 `LanShareUtils.markZipUTF8` 补写 ZIP 通用标志位 bit 11（ditto 不设置该位，Windows / Android 解压中文名会乱码）。接收端把 body 流式写入临时文件，完成后由 `LanShareManager` 按「自动接收 / 弹窗确认」移动到接收目录（`SharedUtils.uniqueURL` 重名加序号）、自动加入共享列表并返回 `{"ok":true,"saved":"文件名"}`；拒绝返回 403。
 - **局域网配置**：`LanShareConfig` 存于 `config.json` 的 `lanShare` 字段（`enabled`、`deviceName`、`port`、`receiveFolder`、`allowUpload`、`autoAccept`），`Models.normalize()` 将端口钳制在 1024–65535；`AppDelegate.applyConfig` 每次配置变化时按 `on|name|port` 键防抖启停服务。
 
 ## 配置与数据

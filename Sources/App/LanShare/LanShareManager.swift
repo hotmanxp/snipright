@@ -190,6 +190,14 @@ final class LanShareManager: NSObject, ObservableObject {
     // MARK: - 共享列表
 
     func share(_ urls: [URL]) {
+        if addShared(urls) {
+            Toast.show("已共享 \(sharedItems.count) 项，局域网设备可在网页中下载")
+        }
+    }
+
+    /// 把文件 / 文件夹加入共享列表（去重，不弹提示），返回是否有新增
+    @discardableResult
+    private func addShared(_ urls: [URL]) -> Bool {
         var changed = false
         for url in urls {
             let fileURL = url.standardizedFileURL
@@ -205,8 +213,8 @@ final class LanShareManager: NSObject, ObservableObject {
         }
         if changed {
             server.updateItems(sharedItems)
-            Toast.show("已共享 \(sharedItems.count) 项，局域网设备可在网页中下载")
         }
+        return changed
     }
 
     func removeShared(id: String) {
@@ -431,7 +439,9 @@ final class LanShareManager: NSObject, ObservableObject {
                 $0.savedPath = dest.path
                 $0.message = "来自 \(approval.from)"
             }
-            Toast.show("已接收「\(approval.fileName)」")
+            // 收到的文件自动加入共享列表，显示在传输窗口「共享的文件」中，手机网页也能看到并下载
+            addShared([dest])
+            Toast.show("已接收「\(approval.fileName)」并加入共享列表")
             approval.reply(true, dest.lastPathComponent)
         } catch {
             if FileManager.default.fileExists(atPath: approval.tempURL.path) {
