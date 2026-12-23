@@ -51,6 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem?
     private var statusMenu: NSMenu?
     private var distributedObserver: NSObjectProtocol?
+    private var remoteControlObserver: NSObjectProtocol?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppDelegate.shared = self
@@ -66,13 +67,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self?.drainCommands()
             }
 
+        remoteControlObserver = DistributedNotificationCenter.default().addObserver(
+            forName: .remoteHostControlRequest, object: nil, queue: .main) { note in
+                if let action = note.userInfo?["action"] as? String {
+                    DispatchQueue.main.async { RemoteHostController.shared.handleControlAction(action) }
+                }
+            }
+
         applyConfig()
+        if CommandLine.arguments.contains("--remote-start") {
+            ConfigModel.shared.mutate { $0.remote.enabled = true }
+        }
         drainCommands()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        RemoteHostController.shared.shutdown()
         if let distributedObserver {
             DistributedNotificationCenter.default().removeObserver(distributedObserver)
+        }
+        if let remoteControlObserver {
+            DistributedNotificationCenter.default().removeObserver(remoteControlObserver)
         }
         LanShareManager.shared.shutdown()
     }
@@ -94,6 +109,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         updateStatusItem(show: config.general.showMenuBarIcon)
         applyActivationPolicy()
         LanShareManager.shared.applyConfig(config.lanShare)
+        RemoteHostController.shared.applyConfig(config.remote)
         HotKeyManager.shared.updateHotkeys(config.hotkeys, handlers: [
             .snip: { CaptureSession.shared.start() },
             .pin: { PinManager.shared.pinFromClipboard() },
@@ -167,6 +183,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             pinItem.submenu = submenu
             menu.addItem(pinItem)
         }
+        menu.addItem(.separator())
+        let remoteSnapshot = RemoteHostController.shared.snapshot()
+        let remoteItem = NSMenuItem(title: remoteSnapshot.running ? "远程控制：已开启（\(remoteSnapshot.clientCount) 台连接）" : "远程控制：已关闭",
+                                    action: #selector(toggleRemoteHost), keyEquivalent: "")
+        remoteItem.target = self
+        remoteItem.image = NSImage.symbol("antenna.radiowaves.left.and.right", size: 14, color: .labelColor)
+        menu.addItem(remoteItem)
+        let remoteQR = NSMenuItem(title: "远程控制二维码与地址…", action: #selector(showRemoteHostSettings), keyEquivalent: "")
+        remoteQR.target = self
+        remoteQR.image = NSImage.symbol("qrcode", size: 14, color: .labelColor)
+        menu.addItem(remoteQR)
         menu.addItem(.separator())
         addCommandItem(menu, title: "偏好设置…", symbol: "gearshape", shortcut: "⌘,", command: .showSettings)
         menu.addItem(.separator())
@@ -268,6 +295,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.terminate(nil)
     }
 
+    @objc private func toggleRemoteHost() {
+        RemoteHostController.shared.handleControlAction("toggle")
+    }
+
+    @objc private func showRemoteHostSettings() {
+        SettingsWindowController.shared.show(tab: .remoteHost)
+    }
+
     // MARK: - URL Scheme
 
     private func handleURL(_ url: URL) {
@@ -285,6 +320,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case "cancel":
             CaptureSession.shared.cancel()
             ColorPickerSession.shared.finish()
+        case "remote":
+            let action = (url.queryValue("action") ?? "").lowercased()
+            if ["start", "stop", "toggle", "refresh-token", "refresh-urls"].contains(action) {
+                RemoteHostController.shared.handleControlAction(action)
+            }
+            SettingsWindowController.shared.show(tab: .remoteHost)
         case "close-pins": PinManager.shared.closeAll()
         case "selftest":
             let ok = CaptureSelfTest.run(outputPath: url.queryValue("path") ?? "/tmp/snipright_selftest.png")

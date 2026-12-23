@@ -328,6 +328,66 @@ public struct LanShareConfig: Codable, Equatable {
     public init() {}
 }
 
+// MARK: - 远程控制（被控端）
+
+public enum RemoteVideoCodec: String, Codable, CaseIterable {
+    case h264
+    case hevc
+
+    public var title: String {
+        switch self {
+        case .h264: return "H.264（兼容性最好）"
+        case .hevc: return "HEVC / H.265（体积更小）"
+        }
+    }
+}
+
+public enum RemoteStreamMode: String, Codable, CaseIterable {
+    case maxxing
+    case dataSaver
+
+    public var title: String {
+        switch self {
+        case .maxxing: return "拉满（Maxxing）"
+        case .dataSaver: return "省流（Data Saver）"
+        }
+    }
+}
+
+/// SnipRight 远程控制被控端配置。
+public struct RemoteHostConfig: Codable, Equatable {
+    /// 被控端服务总开关（开启后立即监听端口，等待浏览器控制端接入）
+    public var enabled = false
+    /// HTTPS / WebSocket 监听端口，默认 7443（与 TailRemote 一致）
+    public var port = 7443
+    /// 视频编码器：H.264 兼容性最好；HEVC 在 Apple Silicon 上体积更小
+    public var codec: RemoteVideoCodec = .h264
+    /// 帧率上限：30 / 60 / 120
+    public var maxFrameRate = 60
+    /// 画面长边上限（像素）：1280 / 1920 / 2560 / 3840
+    public var maxDimension = 2560
+    /// 是否把鼠标指针画进画面
+    public var showCursor = true
+    /// 是否允许控制端注入键鼠事件
+    public var allowInput = true
+    /// 是否允许控制端写入被控端剪贴板
+    public var allowClipboard = true
+    /// 是否允许来自公网 IP 的连接（默认只允许回环 / 局域网 / Tailscale 等私有地址）
+    public var allowPublicAccess = false
+    /// 默认码率模式（控制端也可以在页面上切换）
+    public var streamMode: RemoteStreamMode = .maxxing
+    /// 被控端状态栏菜单是否显示已开启提示（保留）
+    public var showInMenuBar = true
+
+    public init() {}
+
+    public mutating func clamp() {
+        if port < 1024 || port > 65535 { port = 7443 }
+        if ![30, 60, 120].contains(maxFrameRate) { maxFrameRate = 60 }
+        if ![1280, 1920, 2560, 3840].contains(maxDimension) { maxDimension = 2560 }
+    }
+}
+
 // MARK: - 总配置
 
 public struct AppConfig: Codable, Equatable {
@@ -341,9 +401,15 @@ public struct AppConfig: Codable, Equatable {
     public var terminals: [LauncherEntry] = []
     public var capture = CaptureConfig()
     public var hotkeys = HotkeyConfig()
-    public var lanShare = LanShareConfig()
+public var lanShare = LanShareConfig()
+    public var remote = RemoteHostConfig()
 
     public init() {}
+
+    enum CodingKeys: String, CodingKey {
+        case general, menu, templates, commonFolders, commonApps, scripts
+        case editors, terminals, capture, hotkeys, lanShare, remote
+    }
 
     /// 容错解码：旧版本 config.json 缺少新增字段时回退到默认值，避免整份配置被重置
     public init(from decoder: Decoder) throws {
@@ -360,6 +426,7 @@ public struct AppConfig: Codable, Equatable {
         capture = try container.decodeIfPresent(CaptureConfig.self, forKey: .capture) ?? CaptureConfig()
         hotkeys = try container.decodeIfPresent(HotkeyConfig.self, forKey: .hotkeys) ?? HotkeyConfig()
         lanShare = try container.decodeIfPresent(LanShareConfig.self, forKey: .lanShare) ?? LanShareConfig()
+        remote = try container.decodeIfPresent(RemoteHostConfig.self, forKey: .remote) ?? RemoteHostConfig()
     }
 
     public static func makeDefault() -> AppConfig {
@@ -375,6 +442,7 @@ public struct AppConfig: Codable, Equatable {
     }
 
     public mutating func normalize() {
+        remote.clamp()
         var seen = Set<String>()
         let editorKeys = editors.map { "editor:\($0.id)" }
         let terminalKeys = terminals.map { "terminal:\($0.id)" }

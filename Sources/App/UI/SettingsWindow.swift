@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 
 enum SettingsTab: String, CaseIterable, Identifiable {
-    case general, menuItems, templates, folders, apps, scripts, launchers, capture, lanShare, shortcuts, about
+    case general, menuItems, templates, folders, apps, scripts, launchers, capture, lanShare, remoteHost, shortcuts, about
 
     var id: String { rawValue }
 
@@ -17,6 +17,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .launchers: return "编辑器与终端"
         case .capture: return "截图与贴图"
         case .lanShare: return "局域网传输"
+        case .remoteHost: return "远程控制"
         case .shortcuts: return "快捷键"
         case .about: return "关于"
         }
@@ -33,6 +34,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .launchers: return "terminal"
         case .capture: return "camera.viewfinder"
         case .lanShare: return "antenna.radiowaves.left.and.right"
+        case .remoteHost: return "computermouse"
         case .shortcuts: return "keyboard"
         case .about: return "info.circle"
         }
@@ -100,6 +102,7 @@ struct SettingsRootView: View {
                     case .launchers: LaunchersSettingsView()
                     case .capture: CaptureSettingsView()
                     case .lanShare: LanShareSettingsView()
+                    case .remoteHost: RemoteHostSettingsView()
                     case .shortcuts: ShortcutsSettingsView()
                     case .about: AboutSettingsView()
                     }

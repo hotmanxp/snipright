@@ -63,6 +63,28 @@
 
 相关设置（偏好设置 →「局域网传输」）：开启开关、设备名称（显示给其他设备）、端口（默认 `39271`，1024–65535）、接收文件夹、允许局域网设备发送文件、自动接收文件。
 
+### 四、远程控制被控端（对标 TailRemote）
+
+**入口**：偏好设置 → 远程控制（状态栏菜单「远程控制：已开启 / 已关闭」「远程控制二维码与地址…」），或命令行 `SnipHelper host <start|stop|status|url|open>`。
+
+- **原生被控端**：ScreenCaptureKit 采集屏幕 + VideoToolbox 硬件编码（H.264 High 默认 / HEVC 可选），不依赖 WebRTC、Electron 或中转服务器
+- **浏览器免装控制端**：`https://<主机>:7443/?t=<令牌>`，内嵌单文件页面（WebSocket + WebCodecs `VideoDecoder` 硬件解码、指针 / 触控 / 滚轮 / 键盘 / 中文输入法、全屏、画质与码率模式切换）
+- **扫码 / 令牌配对**：每次启动随机生成 24 字节配对令牌（32 字符 base64url），设置页显示二维码与局域网 / 回环 / Tailscale 地址，一键复制或刷新令牌（刷新后旧客户端立即失效）
+- **键鼠控制**：CGEvent 注入鼠标移动 / 点击 / 拖拽 / 滚轮、US 键位与 Unicode 文本、修饰键组合，可在设置中关闭注入（仅观看）
+- **剪贴板与文件**：控制端可写入被控端剪贴板；拖拽文件到页面即可上传到被控端的「下载」或「桌面」（重名自动追加序号，分片二进制协议）
+- **多显示器与自适应**：设置页或控制端选择显示器；无客户端 2.5 秒后自动停止采集，新客户端连接时恢复并强制关键帧；队列积压时丢帧并请求关键帧
+- **安全边界**：默认只接受回环 / 局域网 / Tailscale（100.64.0.0/10）等私有地址，非私有 IP 返回 403 / 关闭码 4403；必须携带配对令牌（无效令牌返回 4401）；TLS 使用自签证书（`~/Library/Application Support/SnipRight/RemoteHost/`，SAN 自动包含本机主机名 / IP / Tailscale 地址），证书私钥仅保存在进程内存，不写钥匙串；`allowPublicAccess` 默认关闭
+- **设置项**：监听端口（默认 7443）、编码器（H.264 / HEVC）、帧率上限（30 / 60 / 120）、分辨率上限（1280 / 1920 / 2560 / 3840）、是否绘制指针、默认码率模式（Maxxing / Data Saver）、是否允许键鼠注入、是否允许写剪贴板、是否允许公网访问；运行中修改端口 / 编码 / 帧率等会自动重启服务或采集
+- **命令行**（`SnipHelper host …`）：
+  - `start`：启动被控端（App 未运行时以 `--remote-start` 拉起源于后台）
+  - `status`：查看运行状态、权限、实时码率与连接地址
+  - `url`：逐行输出可用于浏览器打开的地址
+  - `stop`：停止被控端服务（App 继续常驻菜单栏）
+  - `open`：打开偏好设置的「远程控制」分页
+  - 与运行中的 App 通过 DistributedNotificationCenter（`com.snipright.app.remoteHost.control`）通信，状态写入 `~/Library/Application Support/SnipRight/RemoteHost/state.json`
+
+Tailscale 场景：本机运行 Tailscale 后，把对端加入同一 tailnet 并放行 `tcp:7443` 即可用 `https://<设备 DNS 名>:7443/?t=<令牌>` 访问；连接地址会自动出现在二维码旁的「Tailscale」一行（不依赖 `tailscale serve`，也无需打开 Funnel）。首次访问自签证书需在浏览器选择「高级 → 继续访问」，流量仍由 TLS 加密。
+
 ## 安装与首次使用
 
 1. 构建（见下文）后执行 `./scripts/install.sh`，或手动：
@@ -100,7 +122,9 @@
 入口分发（`Sources/App/SnipHelperMain.swift`）：
 
 - 普通启动：运行 SnipRight 原有菜单栏应用；
-- 带 `--serve` / `--ensure-shared` 参数启动：运行 CUA helper（`CuaNativeMain.run()`）。
+- 带 `--serve` / `--ensure-shared` 参数启动：运行 CUA helper（`CuaNativeMain.run()`）；
+- 带 `host <start|stop|status|url|open>` 参数：远程控制被控端命令行（`RemoteHostCLI.run`）；
+- 带 `--remote-start` 启动：运行菜单栏应用并自动开启远程控制被控端服务。
 
 DSH `cua-macos` provider 的 `helperPath` 指向主可执行文件即可：
 
@@ -148,11 +172,24 @@ snipright/
 │   │   │   ├── HistoryStore.swift / HistoryWindow.swift  截图历史
 │   │   └── UI/
 │   │       ├── ConfigModel.swift            ObservableObject 配置模型
-│   │       ├── SettingsWindow.swift         偏好设置窗口（11 个分页）
+│   │       ├── SettingsWindow.swift         偏好设置窗口（12 个分页）
 │   │       ├── SettingsViewsBasic.swift     通用 / 右键菜单 / 新建文件
 │   │       ├── SettingsViewsLists.swift     常用目录 / 常用 APP / 脚本 / 编辑器与终端
 │   │       ├── SettingsViewsLan.swift       局域网传输设置
+│   │       ├── SettingsViewsRemoteHost.swift 远程控制（被控端）设置页
 │   │       └── SettingsViewsCapture.swift   截图与贴图 / 快捷键 / 关于
+│   │   ├── RemoteHost/
+│   │   │   ├── RemoteHostController.swift   被控端状态机、HTTP/WS 路由、会话管理、二维码、state.json
+│   │   │   ├── RemoteHTTPServer.swift       NWListener + TLS 自签证书、HTTP 解析、WebSocket 收发队列
+│   │   │   ├── RemoteWebSocket.swift        RFC6455 帧解析 / 编码（握手、文本、二进制、ping/pong、close）
+│   │   │   ├── RemoteTLSIdentity.swift      自签证书生成（openssl）、SAN 校验、内存导入 SecIdentity
+│   │   │   ├── RemoteCaptureEngine.swift    ScreenCaptureKit 采集 + VideoToolbox 编码管线
+│   │   │   ├── RemoteVideoEncoder.swift     VTCompressionSession 封装、avcC / hvcC 生成、码率策略
+│   │   │   ├── RemoteInputInjector.swift    CGEvent 键鼠注入、剪贴板写入、辅助功能检查
+│   │   │   ├── RemoteHostSession.swift      WS 控制消息分发、文件上传状态机
+│   │   │   ├── RemoteHostSupport.swift      路径 / 网络接口 / Tailscale IP / 私有地址判定 / 令牌生成
+│   │   │   ├── RemoteViewerPage.swift       内嵌浏览器控制端（HTML/CSS/JS，WebCodecs 解码）
+│   │   │   └── RemoteHostCLI.swift          `host` 子命令
 ├── Resources/
 │   ├── App-Info.plist / FinderExt-Info.plist
 │   ├── FinderExt.entitlements
@@ -182,10 +219,11 @@ snipright/
 
 ## 配置与数据
 
-- 配置：`~/Library/Application Support/SnipRight/config.json`（通用、菜单顺序与开关、模板、常用目录、APP、脚本、编辑器、终端、截图与热键、局域网传输）
+- 配置：`~/Library/Application Support/SnipRight/config.json`（通用、菜单顺序与开关、模板、常用目录、APP、脚本、编辑器、终端、截图与热键、局域网传输、远程控制）
 - 截图历史：`~/Library/Application Support/SnipRight/History/`
 - 截图保存目录：默认 `~/Desktop/snapshot/`
 - 局域网接收目录：默认 `~/Downloads/SnipRight 接收/`（可在偏好设置中修改）；设备 ID 存于 `UserDefaults` 键 `SnipRightLanDeviceID`
+- 远程控制被控端：`~/Library/Application Support/SnipRight/RemoteHost/`（`identity.p12` / `cert.pem` / `key.pem` / `identity.san` / `state.json`，权限 600）
 
 ## URL Scheme（自动化 / 快捷指令）
 
@@ -203,6 +241,7 @@ snipright/
 | `snipright://fullscreen?action=save\|copy\|pin` | 全屏截图并保存 / 复制 / 贴图 |
 | `snipright://cancel` | 取消当前截图 / 取色会话 |
 | `snipright://close-pins` | 关闭全部贴图 |
+| `snipright://remote?action=start\|stop\|toggle\|refresh-token` | 控制远程控制被控端并打开「远程控制」设置页 |
 | `snipright://selftest` | 运行标注渲染自检，输出 `/tmp/snipright_selftest.png` |
 
 ## 已知说明

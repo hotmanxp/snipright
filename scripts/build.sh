@@ -52,6 +52,7 @@ compile_swift() {
         -framework Network -framework CoreImage \
         -framework QuickLookThumbnailing -framework ApplicationServices -framework CoreFoundation \
         -framework CoreGraphics -framework ImageIO -framework Security \
+        -framework VideoToolbox -framework CoreMedia -framework CoreVideo \
         -o "$output"
 }
 
