@@ -18,8 +18,8 @@ enum RemoteViewerPage {
   :root { color-scheme: dark; --bg: #0b0d10; --panel: #14181e; --line: rgba(255,255,255,.12); --text: #e8edf3; --muted: #93a0ad; --accent: #4c9aff; --danger: #ff5d5d; --ok: #3ddc84; }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI", sans-serif; overflow: hidden; }
-  #stage { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: #000; }
-  #screen { max-width: 100vw; max-height: 100vh; width: auto; height: auto; display: block; background: #000; outline: none; touch-action: none; user-select: none; -webkit-user-select: none; cursor: default; }
+  #stage { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh; display: flex; align-items: center; justify-content: center; background: #000; overflow: hidden; }
+  #screen { display: block; flex: 0 0 auto; max-width: 100%; max-height: 100%; min-width: 0; min-height: 0; width: auto; height: auto; background: #000; outline: none; touch-action: none; user-select: none; -webkit-user-select: none; cursor: default; }
   #screen:focus { outline: none; }
 
   #topbar { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; padding: 6px 10px 6px 12px; border-radius: 12px; background: rgba(18, 22, 28, .82); border: 1px solid var(--line); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); max-width: calc(100vw - 16px); z-index: 20; opacity: .92; transition: opacity .2s; }
@@ -38,6 +38,11 @@ enum RemoteViewerPage {
   #modbar { position: fixed; left: 12px; bottom: max(14px, env(safe-area-inset-bottom)); display: flex; gap: 8px; z-index: 20; }
   #modbar button { width: 46px; height: 46px; border-radius: 12px; border: 1px solid var(--line); background: rgba(18, 22, 28, .8); color: var(--text); font-size: 20px; cursor: pointer; backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
   #modbar button.active { background: rgba(76, 154, 255, .35); border-color: var(--accent); color: #fff; }
+
+  #permbar { position: fixed; left: 50%; bottom: max(70px, calc(env(safe-area-inset-bottom) + 60px)); transform: translateX(-50%); display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; width: max-content; max-width: calc(100vw - 20px); padding: 8px 12px; border-radius: 12px; background: rgba(58, 38, 12, .94); border: 1px solid rgba(255, 178, 74, .55); color: #ffe3bd; font-size: 12px; line-height: 1.45; z-index: 25; box-shadow: 0 8px 30px rgba(0,0,0,.4); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+  #permbar[hidden] { display: none; }
+  #permbar span { flex: 1 1 auto; min-width: 0; text-align: center; }
+  #permbar .btn { flex: none; border-color: rgba(255, 178, 74, .5); background: rgba(255, 178, 74, .16); color: #ffe3bd; }
 
   #overlay { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; padding: 20px; background: rgba(5, 7, 10, .72); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); z-index: 40; }
   #overlay.show { display: flex; }
@@ -88,6 +93,12 @@ enum RemoteViewerPage {
   </div>
 </header>
 
+<div id="permbar" hidden>
+  <span id="permText"></span>
+  <button id="permRetryBtn" class="btn" title="重新检查被控端权限">重新检测</button>
+  <button id="permAuthBtn" class="btn" title="让被控 Mac 弹出授权提示">在 Mac 上授权</button>
+</div>
+
 <div id="modbar" aria-label="修饰键">
   <button data-mod="meta" title="Command (⌘)">⌘</button>
   <button data-mod="ctrl" title="Control (⌃)">⌃</button>
@@ -119,6 +130,10 @@ enum RemoteViewerPage {
   var ime = $('ime');
   var keyboardBtn = $('keyboardBtn');
   var dropzone = $('dropzone');
+  var permbar = $('permbar');
+  var permText = $('permText');
+  var permAuthBtn = $('permAuthBtn');
+  var permRetryBtn = $('permRetryBtn');
   var RECONNECT_DELAYS = [500, 1000, 2000, 3000, 5000];
 
   var state = {
@@ -134,6 +149,10 @@ enum RemoteViewerPage {
     reconnectTimer: null,
     pingTimer: null,
     statsTimer: null,
+    permTimer: null,
+    allowInput: true,
+    accessibilityGranted: true,
+    lastPermToast: 0,
     rtt: null,
     framesInWindow: 0,
     bytesInWindow: 0,
@@ -152,6 +171,47 @@ enum RemoteViewerPage {
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
     });
   }
+
+  // 手动计算画布显示尺寸：iOS Safari 对 canvas 的 auto 尺寸 / 100vh 处理不一致，
+  // 竖屏时容易出现画布尺寸为 0 或超出视口，这里按 visualViewport 等比缩放并显式设置像素尺寸。
+  function fitCanvas() {
+    var cw = canvas.width | 0;
+    var ch = canvas.height | 0;
+    if (cw <= 0 || ch <= 0) return;
+    var vv = window.visualViewport;
+    var vw = Math.max(1, Math.floor((vv && vv.width) || window.innerWidth || document.documentElement.clientWidth || 1));
+    var vh = Math.max(1, Math.floor((vv && vv.height) || window.innerHeight || document.documentElement.clientHeight || 1));
+    var scale = Math.min(vw / cw, vh / ch);
+    if (!isFinite(scale) || scale <= 0) scale = 0.0001;
+    var w = Math.max(1, Math.floor(cw * scale));
+    var h = Math.max(1, Math.floor(ch * scale));
+    canvas.style.width = w + 'px';
+    canvas.style.height = h + 'px';
+  }
+
+  function updatePermissions(msg) {
+    var allow = msg.allowInput !== false;
+    var granted = msg.accessibilityGranted !== false;
+    state.allowInput = allow;
+    state.accessibilityGranted = granted;
+    if (!allow) {
+      permText.textContent = '被控端已关闭键鼠注入，目前仅可观看画面（可在 Mac 的 SnipHelper → 偏好设置 → 远程控制 中开启「允许键鼠控制」）。';
+      permAuthBtn.hidden = true;
+      permbar.hidden = false;
+    } else if (!granted) {
+      permText.textContent = '被控 Mac 还没授予「辅助功能」权限，鼠标 / 键盘暂时不可用。请在 Mac 解锁后打开 SnipHelper → 偏好设置 → 远程控制 → 点「去授权」开启 SnipHelper 的开关。';
+      permAuthBtn.hidden = false;
+      permbar.hidden = false;
+    } else {
+      permbar.hidden = true;
+    }
+  }
+
+  permRetryBtn.addEventListener('click', function () { sendJSON({ type: 'permissions' }); });
+  permAuthBtn.addEventListener('click', function () {
+    sendJSON({ type: 'authorize-accessibility' });
+    toast('已请求被控 Mac 弹出授权提示，请在 Mac 上点「打开系统设置」并开启 SnipHelper 的开关');
+  });
 
   function sendJSON(obj) {
     if (state.ws && state.ws.readyState === WebSocket.OPEN) {
@@ -267,6 +327,7 @@ enum RemoteViewerPage {
       closeDecoder();
       state.config = null;
       state.awaitingKey = true;
+      permbar.hidden = true;
       updateStats();
       if (state.closedByUser) return;
       if (ev.code === 4401 || ev.code === 4403) {
@@ -290,6 +351,7 @@ enum RemoteViewerPage {
   function startTimers() {
     stopTimers();
     state.pingTimer = setInterval(function () { sendJSON({ type: 'ping', t: Date.now() }); }, 2000);
+    state.permTimer = setInterval(function () { sendJSON({ type: 'permissions' }); }, 2000);
     state.statsTimer = setInterval(function () {
       state.fps = state.framesInWindow;
       state.kbps = state.bytesInWindow * 8 / 1000;
@@ -302,8 +364,10 @@ enum RemoteViewerPage {
   function stopTimers() {
     if (state.pingTimer) clearInterval(state.pingTimer);
     if (state.statsTimer) clearInterval(state.statsTimer);
+    if (state.permTimer) clearInterval(state.permTimer);
     state.pingTimer = null;
     state.statsTimer = null;
+    state.permTimer = null;
   }
 
   function formatBitrate(kbps) {
@@ -333,7 +397,22 @@ enum RemoteViewerPage {
         hostNameEl.textContent = msg.host || 'SnipRight 远程控制';
         document.title = (msg.host || 'SnipRight') + ' · 远程控制';
         setupDisplays(msg);
+        updatePermissions(msg);
         hideOverlay();
+        requestAnimationFrame(fitCanvas);
+        break;
+      case 'permissions':
+        updatePermissions(msg);
+        break;
+      case 'input-denied':
+        updatePermissions({ allowInput: msg.reason !== 'disabled', accessibilityGranted: msg.reason !== 'accessibility' });
+        if (msg.reason === 'accessibility' && Date.now() - state.lastPermToast > 4000) {
+          state.lastPermToast = Date.now();
+          toast('键鼠未生效：被控 Mac 尚未授予「辅助功能」权限');
+        }
+        break;
+      case 'permission-requested':
+        if (msg.ok === false) toast('无法弹出授权提示：请确认 SnipHelper 正在运行');
         break;
       case 'pong':
         state.rtt = Math.max(0, Date.now() - Number(msg.t || 0));
@@ -403,6 +482,7 @@ enum RemoteViewerPage {
     state.decoderErrors = 0;
     canvas.width = msg.width;
     canvas.height = msg.height;
+    fitCanvas();
 
     var base = { codec: msg.codec, optimizeForLatency: true, codedWidth: msg.width, codedHeight: msg.height };
     if (msg.description) base.description = b64ToBytes(msg.description);
@@ -443,6 +523,7 @@ enum RemoteViewerPage {
         if (frame.displayWidth > 0 && frame.displayHeight > 0) {
           canvas.width = frame.displayWidth;
           canvas.height = frame.displayHeight;
+          fitCanvas();
         }
       }
       ctx.drawImage(frame, 0, 0, canvas.width, canvas.height);
@@ -788,6 +869,19 @@ enum RemoteViewerPage {
   // ---------------------------------------------------------------- 启动
 
   window.addEventListener('beforeunload', function () { state.closedByUser = true; });
+  window.addEventListener('resize', fitCanvas);
+  window.addEventListener('orientationchange', function () {
+    fitCanvas();
+    setTimeout(fitCanvas, 120);
+    setTimeout(fitCanvas, 400);
+  });
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', fitCanvas);
+  }
+  if (window.ResizeObserver) {
+    try { new ResizeObserver(fitCanvas).observe($('stage')); } catch (e) {}
+  }
+  fitCanvas();
   updateStats();
   if (state.token) connect(); else showTokenPrompt();
 })();

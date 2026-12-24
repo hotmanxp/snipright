@@ -59,16 +59,21 @@ struct RemoteHostSettingsView: View {
 
             HStack(spacing: 16) {
                 permissionRow(title: "屏幕录制", granted: snap.screenRecordingGranted, symbol: "display") {
+                    NSApp.activate(ignoringOtherApps: true)
                     _ = CGRequestScreenCaptureAccess()
-                    openSystemSettings("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                        openSystemSettings("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
+                    }
                 }
                 permissionRow(title: "辅助功能（键鼠控制）", granted: snap.accessibilityGranted, symbol: "keyboard") {
                     RemoteInputInjector.requestAccessibilityPrompt()
-                    openSystemSettings("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                        openSystemSettings("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+                    }
                 }
                 Spacer()
             }
-            Text("首次授权后如未生效，请退出并重新打开 SnipHelper（ad-hoc 签名重新编译后系统会要求重新授权）。")
+            Text("点「去授权」后系统会弹出授权提示并打开系统设置；若列表里没有 SnipHelper，点「+」添加 /Applications/SnipHelper.app 并打开开关。授权成功后这里会自动刷新（ad-hoc 签名重新编译后需要重新授权）。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

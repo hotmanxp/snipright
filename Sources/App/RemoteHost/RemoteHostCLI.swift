@@ -18,6 +18,10 @@ enum RemoteHostCLI {
             printURLs()
         case "open":
             openSettings()
+        case "authorize":
+            postControl("authorize")
+        case "authorize-screen":
+            postControl("authorize-screen")
         case "help", "--help", "-h":
             printHelp()
         default:
@@ -149,6 +153,8 @@ enum RemoteHostCLI {
           SnipHelper host status     查看运行状态、权限、连接数与访问地址
           SnipHelper host url        仅输出访问地址
           SnipHelper host open       打开 SnipHelper「偏好设置 → 远程控制」页面（显示二维码）
+          SnipHelper host authorize 弹出「辅助功能（键鼠控制）」授权提示并打开系统设置
+          SnipHelper host authorize-screen 弹出「屏幕录制」授权提示并打开系统设置
 
         说明：
           · 默认监听 tcp:7443（HTTPS + WebSocket），浏览器打开地址或扫码即可控制；

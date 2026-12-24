@@ -216,6 +216,25 @@ final class RemoteHostController {
             refreshURLs()
             writeStateFile()
             notifyState()
+        case "authorize":
+            DispatchQueue.main.async {
+                RemoteInputInjector.requestAccessibilityPrompt()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+            }
+        case "authorize-screen":
+            DispatchQueue.main.async {
+                NSApp.activate(ignoringOtherApps: true)
+                _ = CGRequestScreenCaptureAccess()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+            }
         default:
             break
         }
@@ -661,6 +680,7 @@ final class RemoteHostController {
             "version": snap.version,
             "protocol": RemoteHostConstants.protocolVersion,
             "allowInput": allowInput(),
+            "accessibilityGranted": AXIsProcessTrusted(),
             "selectedDisplayID": snap.selectedDisplayID.map { Int($0) } ?? 0,
             "displays": snap.displays.map {
                 ["id": Int($0.id), "name": $0.name, "width": $0.width, "height": $0.height, "isMain": $0.isMain] as [String: Any]
@@ -687,6 +707,17 @@ final class RemoteHostController {
     }
 
     // MARK: - 采集与分发
+
+    /// 屏幕录制权限刚授予后，浏览器端轮询 permissions 时尝试恢复采集（无需重启 App）。
+    func retryCaptureIfNeeded() {
+        guard CGPreflightScreenCaptureAccess() else { return }
+        lock.lock()
+        let hasClients = !_sessions.isEmpty
+        let running = _running
+        lock.unlock()
+        guard running, hasClients else { return }
+        startCaptureIfNeeded()
+    }
 
     private func startCaptureIfNeeded() {
         lock.lock()

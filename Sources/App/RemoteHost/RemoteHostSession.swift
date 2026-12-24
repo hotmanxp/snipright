@@ -1,5 +1,6 @@
 import Foundation
 import AppKit
+import ApplicationServices
 
 /// 单个浏览器控制端会话：处理文本消息（键鼠 / 文本 / 剪贴板 / 上传控制 / 统计）与二进制上传分片。
 final class RemoteHostSession {
@@ -12,6 +13,9 @@ final class RemoteHostSession {
     private var uploads: [Int: UploadState] = [:]
     private var nextUploadID = 1
     private var closed = false
+    private var lastInputDeniedAt: TimeInterval = 0
+    private var lastAXCheckAt: TimeInterval = 0
+    private var lastAXTrusted = false
 
     private struct UploadState {
         let id: Int
@@ -82,13 +86,23 @@ final class RemoteHostSession {
         case "ping":
             ws.sendJSON(["type": "pong", "t": object["t"] ?? 0])
         case "mouse":
-            if controller.allowInput() { RemoteInputInjector.shared.handleMouse(object) }
+            if inputAllowed() { RemoteInputInjector.shared.handleMouse(object) }
         case "key":
-            if controller.allowInput() { RemoteInputInjector.shared.handleKey(object) }
+            if inputAllowed() { RemoteInputInjector.shared.handleKey(object) }
         case "text":
-            if controller.allowInput(), let value = object["text"] as? String {
+            if inputAllowed(), let value = object["text"] as? String {
                 RemoteInputInjector.shared.handleText(value)
             }
+        case "permissions":
+            ws.sendJSON(["type": "permissions",
+                         "allowInput": controller.allowInput(),
+                         "accessibilityGranted": freshAccessibilityTrusted()])
+            if freshAccessibilityTrusted() { controller.retryCaptureIfNeeded() }
+        case "authorize-accessibility":
+            DispatchQueue.main.async {
+                RemoteInputInjector.requestAccessibilityPrompt()
+            }
+            ws.sendJSON(["type": "permission-requested", "ok": true])
         case "clipboard-set":
             if controller.allowClipboard(), let value = object["text"] as? String {
                 RemoteInputInjector.shared.copyToPasteboard(value)
@@ -111,6 +125,36 @@ final class RemoteHostSession {
         default:
             break
         }
+    }
+
+    // MARK: - 权限检查
+
+    /// 键鼠消息是否允许注入；未授权时通知浏览器控制端显示提示（限频 2 秒）。
+    private func inputAllowed() -> Bool {
+        guard let controller else { return false }
+        let allow = controller.allowInput()
+        if allow, accessibilityTrusted() { return true }
+        let now = CFAbsoluteTimeGetCurrent()
+        if now - lastInputDeniedAt > 2.0 {
+            lastInputDeniedAt = now
+            ws.sendJSON(["type": "input-denied", "reason": allow ? "accessibility" : "disabled"])
+        }
+        return false
+    }
+
+    private func accessibilityTrusted() -> Bool {
+        let now = CFAbsoluteTimeGetCurrent()
+        if now - lastAXCheckAt > 0.5 {
+            lastAXTrusted = AXIsProcessTrusted()
+            lastAXCheckAt = now
+        }
+        return lastAXTrusted
+    }
+
+    private func freshAccessibilityTrusted() -> Bool {
+        lastAXTrusted = AXIsProcessTrusted()
+        lastAXCheckAt = CFAbsoluteTimeGetCurrent()
+        return lastAXTrusted
     }
 
     // MARK: - 文件上传（浏览器拖拽文件 → 被控端「下载」或「桌面」）

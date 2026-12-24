@@ -17,8 +17,12 @@ final class RemoteInputInjector {
     static var isAccessibilityTrusted: Bool { AXIsProcessTrusted() }
 
     static func requestAccessibilityPrompt() {
-        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-        _ = AXIsProcessTrustedWithOptions(options)
+        let work = {
+            NSApp.activate(ignoringOtherApps: true)
+            let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+            _ = AXIsProcessTrustedWithOptions(options)
+        }
+        if Thread.isMainThread { work() } else { DispatchQueue.main.async(execute: work) }
     }
 
     func setDisplay(_ id: CGDirectDisplayID) {

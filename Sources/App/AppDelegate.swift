@@ -322,7 +322,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             ColorPickerSession.shared.finish()
         case "remote":
             let action = (url.queryValue("action") ?? "").lowercased()
-            if ["start", "stop", "toggle", "refresh-token", "refresh-urls"].contains(action) {
+            if ["start", "stop", "toggle", "refresh-token", "refresh-urls", "authorize", "authorize-screen"].contains(action) {
                 RemoteHostController.shared.handleControlAction(action)
             }
             SettingsWindowController.shared.show(tab: .remoteHost)
