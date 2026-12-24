@@ -74,6 +74,16 @@ final class LanShareManager: NSObject, ObservableObject {
     private static let sharedPathsKey = "SnipRightLanSharedPaths"
     private static let receiveImportKey = "SnipRightLanReceiveImportDone"
 
+    /// 手动加入共享列表的文件/文件夹路径（持久化到 UserDefaults）
+    private var manualPaths: [String] = []
+    /// 文件系统监听（目录/文件变更 → 防抖刷新共享列表）
+    private let watchQueue = DispatchQueue(label: "com.snipright.lanshare.watch", qos: .utility)
+    private var watchSources: [String: DispatchSourceFileSystemObject] = [:]
+    private var refreshTimer: Timer?
+    private var refreshScheduled = false
+    private var activationObserver: NSObjectProtocol?
+    private static let itemResourceKeys: Set<URLResourceKey> = [.contentModificationDateKey, .creationDateKey, .isDirectoryKey]
+
     private var urlSession: URLSession!
     private let sessionLock = NSLock()
     private var uploadTasks: [Int: UploadTaskInfo] = [:]
@@ -118,6 +128,11 @@ final class LanShareManager: NSObject, ObservableObject {
         configuration.waitsForConnectivity = false
         urlSession = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
         updateServerMetadata()
+        // App 回到前台时顺手重扫一次共享列表（防止监听漏事件 / 外部磁盘重新挂载）
+        activationObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                self?.refreshSharedFromDisk()
+            }
     }
 
     // MARK: - 配置
@@ -137,12 +152,14 @@ final class LanShareManager: NSObject, ObservableObject {
     }
 
     private func _applyConfig(_ newConfig: LanShareConfig) {
+        let foldersChanged = newConfig.autoSyncFolders != config.autoSyncFolders
         config = newConfig
         if !didRestoreShared {
             didRestoreShared = true
             restoreSharedItems()
         }
         updateServerMetadata()
+        if foldersChanged { refreshSharedFromDisk() }
         let port = LanShareUtils.clampedPort(newConfig.port)
         let name = LanShareUtils.displayDeviceName(configured: newConfig.deviceName)
         let key = newConfig.enabled ? "on|\(name)|\(port)" : "off"
@@ -153,6 +170,8 @@ final class LanShareManager: NSObject, ObservableObject {
             server.start(port: port, serviceName: LanShareUtils.bonjourName(name),
                          txtRecord: ["id": deviceID, "v": "1"])
             browser.start()
+            startRefreshTimer()
+            refreshSharedFromDisk()
         } else {
             server.stop()
             browser.stop()
@@ -173,6 +192,9 @@ final class LanShareManager: NSObject, ObservableObject {
     }
 
     func shutdown() {
+        stopRefreshTimer()
+        removeAllWatchers()
+        if let activationObserver { NotificationCenter.default.removeObserver(activationObserver) }
         server.stop()
         browser.stop()
         urlSession.invalidateAndCancel()
@@ -197,57 +219,64 @@ final class LanShareManager: NSObject, ObservableObject {
 
     // MARK: - 共享列表
 
+    /// 共享列表统一按「最近修改时间」倒序排列（最新修改/创建的在最前面）
     func share(_ urls: [URL]) {
-        if addShared(urls) {
+        if addManualShared(urls) {
             Toast.show("已共享 \(sharedItems.count) 项，局域网设备可在网页中下载")
         }
     }
 
     /// 把文件 / 文件夹加入共享列表（去重，不弹提示），返回是否有新增
     @discardableResult
-    private func addShared(_ urls: [URL]) -> Bool {
+    private func addManualShared(_ urls: [URL]) -> Bool {
         var changed = false
         for url in urls {
             let fileURL = url.standardizedFileURL
             let path = fileURL.path
             guard FileManager.default.fileExists(atPath: path) else { continue }
-            if sharedItems.contains(where: { $0.url.path == path }) { continue }
-            let isDir = SharedUtils.isDirectory(fileURL)
-            let size = isDir ? 0 : LanShareUtils.fileSize(fileURL)
-            let modified = try? fileURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-            sharedItems.append(LanSharedItem(id: UUID().uuidString, url: fileURL, name: fileURL.lastPathComponent,
-                                             isDirectory: isDir, size: size, modified: modified))
+            if isInsideAutoFolder(path) { continue } // 已由自动同步文件夹收录
+            if manualPaths.contains(path) { continue }
+            manualPaths.append(path)
             changed = true
         }
         if changed {
-            server.updateItems(sharedItems)
             persistSharedPaths()
+            refreshSharedFromDisk()
         }
         return changed
     }
 
     func removeShared(id: String) {
-        sharedItems.removeAll { $0.id == id }
-        server.updateItems(sharedItems)
+        guard let item = sharedItems.first(where: { $0.id == id }) else { return }
+        guard !isAutoSynced(item) else { return } // 自动同步文件夹里的文件由文件夹统一管理
+        let path = item.url.path
+        manualPaths.removeAll { $0 == path }
         persistSharedPaths()
+        refreshSharedFromDisk()
     }
 
+    /// 清空手动共享的条目，并停止所有自动同步文件夹
     func clearShared() {
-        sharedItems.removeAll()
-        server.updateItems(sharedItems)
+        manualPaths.removeAll()
         persistSharedPaths()
+        if !config.autoSyncFolders.isEmpty {
+            ConfigModel.shared.mutate { $0.lanShare.autoSyncFolders = [] }
+        }
+        refreshSharedFromDisk()
     }
 
-    /// 把共享列表路径写入 UserDefaults，重启 App 后仍保留
+    /// 把手动共享的路径写入 UserDefaults，重启 App 后仍保留（自动同步文件夹来自配置，不写入这里）
     private func persistSharedPaths() {
-        UserDefaults.standard.set(sharedItems.map { $0.url.path }, forKey: Self.sharedPathsKey)
+        UserDefaults.standard.set(manualPaths, forKey: Self.sharedPathsKey)
     }
 
     /// App 启动时恢复上次的共享列表；首次升级时把接收目录里已收到的文件补进共享列表
     private func restoreSharedItems() {
         let defaults = UserDefaults.standard
         let saved = defaults.stringArray(forKey: Self.sharedPathsKey) ?? []
-        addShared(saved.map { URL(fileURLWithPath: $0) })
+        var seen = Set<String>()
+        manualPaths = saved.map { URL(fileURLWithPath: $0).standardizedFileURL.path }
+            .filter { seen.insert($0).inserted }
 
         if !defaults.bool(forKey: Self.receiveImportKey) {
             defaults.set(true, forKey: Self.receiveImportKey)
@@ -259,10 +288,202 @@ final class LanShareManager: NSObject, ObservableObject {
                     let db = (try? b.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
                     return da > db
                 }
-                addShared(Array(sorted.prefix(50)))
+                for url in sorted.prefix(50) {
+                    let path = url.standardizedFileURL.path
+                    if !isInsideAutoFolder(path) && !manualPaths.contains(path) { manualPaths.append(path) }
+                }
             }
         }
+        refreshSharedFromDisk()
         persistSharedPaths()
+        startRefreshTimer()
+    }
+
+    // MARK: - 动态同步（文件系统监听 + 定时兜底）
+
+    /// 立即按磁盘现状重扫共享列表（窗口出现 / App 激活 / 监听事件触发时调用）
+    func refreshNow() {
+        if Thread.isMainThread {
+            refreshSharedFromDisk()
+        } else {
+            DispatchQueue.main.async { [weak self] in self?.refreshSharedFromDisk() }
+        }
+    }
+
+    /// 是否来自「自动同步文件夹」（自动收录的条目不能单独取消，由文件夹统一管理）
+    func isAutoSynced(_ item: LanSharedItem) -> Bool {
+        isInsideAutoFolder(item.url.path)
+    }
+
+    /// 某个自动同步文件夹当前收录了多少项
+    func autoSyncedCount(in folder: String) -> Int {
+        let resolved = URL(fileURLWithPath: SharedUtils.expandPath(folder)).standardizedFileURL.path
+        let prefix = resolved.hasSuffix("/") ? resolved : resolved + "/"
+        return sharedItems.filter { $0.url.path.hasPrefix(prefix) }.count
+    }
+
+    /// 添加一个自动同步文件夹（写入配置，立即生效）
+    func addAutoSyncFolder(_ url: URL) {
+        let path = url.standardizedFileURL.path
+        ConfigModel.shared.mutate { cfg in
+            if !cfg.lanShare.autoSyncFolders.contains(path) { cfg.lanShare.autoSyncFolders.append(path) }
+        }
+    }
+
+    /// 停止同步某个文件夹（里面的文件随之从共享列表消失）
+    func removeAutoSyncFolder(_ folder: String) {
+        let resolved = URL(fileURLWithPath: SharedUtils.expandPath(folder)).standardizedFileURL.path
+        ConfigModel.shared.mutate { cfg in
+            cfg.lanShare.autoSyncFolders.removeAll {
+                URL(fileURLWithPath: SharedUtils.expandPath($0)).standardizedFileURL.path == resolved
+            }
+        }
+    }
+
+    /// 配置里自动同步文件夹的绝对路径（展开 ~、去重）
+    private func resolvedAutoFolders() -> [String] {
+        var seen = Set<String>()
+        return config.autoSyncFolders.compactMap { raw in
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return nil }
+            let path = URL(fileURLWithPath: SharedUtils.expandPath(trimmed)).standardizedFileURL.path
+            return seen.insert(path).inserted ? path : nil
+        }
+    }
+
+    private func isInsideAutoFolder(_ path: String) -> Bool {
+        let target = URL(fileURLWithPath: path).standardizedFileURL.path
+        for folder in resolvedAutoFolders() {
+            let prefix = folder.hasSuffix("/") ? folder : folder + "/"
+            if target.hasPrefix(prefix) { return true }
+        }
+        return false
+    }
+
+    private func makeSharedItem(_ url: URL) -> LanSharedItem? {
+        let path = url.path
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir) else { return nil }
+        let values = try? url.resourceValues(forKeys: Self.itemResourceKeys)
+        let modified = values?.contentModificationDate ?? values?.creationDate
+        let size = isDir.boolValue ? 0 : LanShareUtils.fileSize(url)
+        return LanSharedItem(id: LanShareUtils.stableItemID(for: path), url: url, name: url.lastPathComponent,
+                             isDirectory: isDir.boolValue, size: size, modified: modified)
+    }
+
+    /// 按磁盘现状重建共享列表：
+    /// - 自动同步文件夹里的文件（顶层、不含隐藏文件）全部列入
+    /// - 手动共享的文件/文件夹刷新大小与修改时间；已不存在的自动移出
+    /// - 整体按修改时间倒序（最新在前）；只有内容变化时才发布和持久化
+    func refreshSharedFromDisk() {
+        guard didRestoreShared else { return }
+        let fm = FileManager.default
+        let folders = resolvedAutoFolders()
+        var items: [LanSharedItem] = []
+        var seen = Set<String>()
+
+        for folder in folders {
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: folder, isDirectory: &isDir), isDir.boolValue else { continue }
+            let folderURL = URL(fileURLWithPath: folder, isDirectory: true)
+            let entries = (try? fm.contentsOfDirectory(at: folderURL,
+                                                       includingPropertiesForKeys: Array(Self.itemResourceKeys),
+                                                       options: [.skipsHiddenFiles])) ?? []
+            for entry in entries {
+                let url = entry.standardizedFileURL
+                guard let item = makeSharedItem(url), !seen.contains(item.id) else { continue }
+                seen.insert(item.id)
+                items.append(item)
+            }
+        }
+
+        let folderPrefixes = folders.map { $0.hasSuffix("/") ? $0 : $0 + "/" }
+        var keptManual: [String] = []
+        for path in manualPaths {
+            // 已经由自动同步文件夹覆盖的条目不再重复保留
+            if folderPrefixes.contains(where: { path.hasPrefix($0) }) { continue }
+            let url = URL(fileURLWithPath: path).standardizedFileURL
+            guard let item = makeSharedItem(url) else { continue } // 磁盘上已删除 → 自动移出
+            if keptManual.last != path { keptManual.append(path) }
+            if seen.insert(item.id).inserted { items.append(item) }
+        }
+
+        items.sort { a, b in
+            let da = a.modified ?? .distantPast
+            let db = b.modified ?? .distantPast
+            if da != db { return da > db }
+            return a.name.localizedStandardCompare(b.name) == .orderedAscending
+        }
+
+        if keptManual != manualPaths {
+            manualPaths = keptManual
+            persistSharedPaths()
+        }
+        if items != sharedItems {
+            sharedItems = items
+            server.updateItems(items)
+        }
+        updateWatchers(for: items, folders: folders)
+    }
+
+    // MARK: - 文件系统监听
+
+    private func startRefreshTimer() {
+        guard refreshTimer == nil else { return }
+        let timer = Timer(timeInterval: 4, repeats: true) { [weak self] _ in
+            self?.refreshSharedFromDisk()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        refreshTimer = timer
+    }
+
+    private func stopRefreshTimer() {
+        refreshTimer?.invalidate()
+        refreshTimer = nil
+    }
+
+    /// 监听自动同步文件夹与每个共享项本身：新增/删除/重命名/修改都会收到事件，防抖合并后刷新
+    private func updateWatchers(for items: [LanSharedItem], folders: [String]) {
+        let fm = FileManager.default
+        var wanted = Set<String>()
+        for folder in folders where fm.fileExists(atPath: folder) { wanted.insert(folder) }
+        for item in items { wanted.insert(item.url.path) }
+
+        let stale = watchSources.keys.filter { !wanted.contains($0) }
+        for path in stale { watchSources.removeValue(forKey: path)?.cancel() }
+
+        for path in wanted where watchSources[path] == nil {
+            let fd = open(path, O_EVTONLY)
+            guard fd >= 0 else { continue }
+            let source = DispatchSource.makeFileSystemObjectSource(
+                fileDescriptor: fd,
+                eventMask: [.write, .extend, .attrib, .link, .rename, .delete, .revoke],
+                queue: watchQueue)
+            source.setEventHandler { [weak self] in
+                self?.scheduleRefresh()
+            }
+            source.setCancelHandler { close(fd) }
+            source.resume()
+            watchSources[path] = source
+        }
+    }
+
+    private func removeAllWatchers() {
+        for (_, source) in watchSources { source.cancel() }
+        watchSources.removeAll()
+    }
+
+    /// 把同一时刻涌来的多个文件事件合并成一次刷新
+    private func scheduleRefresh() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.refreshScheduled else { return }
+            self.refreshScheduled = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                guard let self else { return }
+                self.refreshScheduled = false
+                self.refreshSharedFromDisk()
+            }
+        }
     }
 
     func revealShared(_ item: LanSharedItem) {
@@ -478,7 +699,7 @@ final class LanShareManager: NSObject, ObservableObject {
                 $0.message = "来自 \(approval.from)"
             }
             // 收到的文件自动加入共享列表，显示在传输窗口「共享的文件」中，手机网页也能看到并下载
-            addShared([dest])
+            addManualShared([dest])
             Toast.show("已接收「\(approval.fileName)」并加入共享列表")
             approval.reply(true, dest.lastPathComponent)
         } catch {

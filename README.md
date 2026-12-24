@@ -56,7 +56,8 @@
 | 网页共享 | 开启后在本机启动 HTTP 服务，同一 Wi-Fi 下的手机 / 电脑用浏览器即可访问共享页面，在线下载共享的文件与文件夹（文件夹自动打包为 ZIP） |
 | 手机扫码打开 | 传输窗口的「共享服务」卡片显示二维码，手机相机 / 微信扫一扫即打开共享网页（无需输入网址） |
 | 手机上传到 Mac | 网页支持选择文件或直接拖拽上传，可设置「自动接收」或每次弹窗确认，文件保存到接收目录（默认 `~/Downloads/SnipRight 接收`，重名自动加序号），并自动加入「共享的文件」列表（网页同步可见、可再下载） |
-| 共享文件列表 | 拖放文件 / 文件夹到窗口，或在访达右键「共享所选文件」；支持移除、清空、在访达中显示；列表持久化，重启 App 后仍保留 |
+| 共享文件列表 | 拖放文件 / 文件夹到窗口，或在访达右键「共享所选文件」；支持移除、清空、在访达中显示；列表持久化，重启 App 后仍保留。**统一按修改时间倒序排列（最近修改 / 创建的在最上面）**，每项显示大小与修改时间 |
+| 自动同步文件夹 | 在传输窗口点「自动同步文件夹…」选一个目录（配置项 `lanShare.autoSyncFolders`），里面的顶层文件会逐个列入共享列表并持续同步：新增、修改、删除由文件系统监听（kqueue vnode，250ms 防抖）+ 4 秒定时兜底自动刷新，不用重启 App 或重新添加；列表、`/api/items` 与手机网页实时一致 |
 | 附近设备互传 | 通过 Bonjour（`_snipshare._tcp`）自动发现同网段运行 SnipRight 的 Mac，可把文件 / 文件夹（自动压缩为 ZIP）点对点发送给对方，对方自动接收或确认 |
 | 传输记录 | 显示发送 / 接收 / 分享下载记录、进度与结果，可打开接收文件夹、清空已结束记录 |
 | 安全提示 | 仅在局域网内提供 HTTP 访问，无公网暴露；关闭开关即停止服务与广播 |
@@ -215,10 +216,11 @@ snipright/
 - **全局热键**：Carbon `RegisterEventHotKey`，默认 F1 截图、F3 贴图剪贴板、⌥⌘C 取色、⌥⌘M 快速右键菜单，可在偏好设置中重新录制。
 - **右键菜单顺序**：`MenuConfig.normalize()` 自动把编辑器项插入「常用脚本」后、终端项插入「颜色拾取」后，与右键助手默认顺序一致；用户可上下移动或禁用任意项。
 - **局域网 HTTP 服务**：`LanShareServer` 用 Network.framework 的 `NWListener` 实现极简 HTTP/1.1（每连接独立队列，支持并发与 `Expect: 100-continue`）。路由：`GET /` 网页、`/api/info`、`/api/items`、`/download/<id>`（流式下载，文件夹用 `ditto` 打包为临时 ZIP 后下载）、`POST /api/upload` 与 `/api/receive`（裸 body + `Content-Length`，流式写入临时文件，上限 100GB，超限 413、未允许上传 403）。下载响应带 `Content-Disposition` 的 ASCII 回退名与 RFC 5987 `filename*`，中文文件名不乱码。
-- **手机网页与二维码**：网页内嵌在 `LanShareWebPage.html`（移动端 viewport、深色模式自适应、下载列表、XHR 上传进度、上传后自动刷新列表）；二维码用 CoreImage `CIQRCodeGenerator` 现场生成，内容为 `http://<局域网IP>:<端口>/`，扫码即打开网页。`LanShareUtils.localIPv4Addresses` 通过 `getifaddrs` 过滤虚拟网卡并优先 `en*` 地址。
+- **手机网页与二维码**：网页内嵌在 `LanShareWebPage.html`（移动端 viewport、深色模式自适应、下载列表、每项显示大小与修改时间、XHR 上传进度、上传完成后立即刷新列表，另有 4 秒轮询兜底）；二维码用 CoreImage `CIQRCodeGenerator` 现场生成，内容为 `http://<局域网IP>:<端口>/`，扫码即打开网页。`LanShareUtils.localIPv4Addresses` 通过 `getifaddrs` 过滤虚拟网卡并优先 `en*` 地址。
 - **附近设备发现**：服务端用 `NWListener.Service(name:type:domain:txtRecord:)` 广播 `_snipshare._tcp`（TXT 含设备 `id` 与版本）；`LanShareBrowser` 用 `NWBrowser(.bonjourWithTXTRecord:)` 发现设备，再对目标发起临时 `NWConnection` 探测，从 `currentPath?.remoteEndpoint` 取主机与端口（去掉 `%en0` 等 zone 后缀），失败 6 秒重试。
 - **发送与接收**：发送用 `URLSession.uploadTask(with:fromFile:)` 向对方 `/api/upload` POST（请求超时 600 秒，进度节流 0.12 秒）；文件夹先由 `ditto` 压缩，随后 `LanShareUtils.markZipUTF8` 补写 ZIP 通用标志位 bit 11（ditto 不设置该位，Windows / Android 解压中文名会乱码）。接收端把 body 流式写入临时文件，完成后由 `LanShareManager` 按「自动接收 / 弹窗确认」移动到接收目录（`SharedUtils.uniqueURL` 重名加序号）、自动加入共享列表并返回 `{"ok":true,"saved":"文件名"}`；拒绝返回 403。
-- **局域网配置与共享列表持久化**：`LanShareConfig` 存于 `config.json` 的 `lanShare` 字段（`enabled`、`deviceName`、`port`、`receiveFolder`、`allowUpload`、`autoAccept`），`Models.normalize()` 将端口钳制在 1024–65535；`AppDelegate.applyConfig` 每次配置变化时按 `on|name|port` 键防抖启停服务。共享列表路径存于 `UserDefaults` 键 `SnipRightLanSharedPaths`，启动时自动恢复（文件已删除则跳过）；首次运行新版时会把接收目录中已收到的文件补入共享列表（仅执行一次，标记 `SnipRightLanReceiveImportDone`）。
+- **局域网配置与共享列表持久化**：`LanShareConfig` 存于 `config.json` 的 `lanShare` 字段（`enabled`、`deviceName`、`port`、`receiveFolder`、`allowUpload`、`autoAccept`、`autoSyncFolders`），`LanShareConfig` 使用容错解码（旧配置缺字段回退默认值），`Models.normalize()` 将端口钳制在 1024–65535 并展开 / 去重 `autoSyncFolders`；`AppDelegate.applyConfig` 每次配置变化时按 `on|name|port` 键防抖启停服务。手动共享的路径存于 `UserDefaults` 键 `SnipRightLanSharedPaths`（启动时恢复，磁盘上已删除的自动移出）；首次运行新版时会把接收目录中已收到的文件补入共享列表（仅执行一次，标记 `SnipRightLanReceiveImportDone`）。
+- **共享列表动态刷新**：`LanShareManager.refreshSharedFromDisk()` 按磁盘现状重建列表：自动同步文件夹（顶层、忽略隐藏文件）+ 手动条目，刷新 `size` / `modified`，按修改时间倒序（同时间按文件名）排序，被自动同步文件夹覆盖的手动条目自动去重，只在有变化时发布并 `server.updateItems`。监听方式：kqueue `DispatchSource.makeFileSystemObjectSource` 监听每个自动同步文件夹与每个共享项本身（write/extend/attrib/link/rename/delete/revoke，250ms 防抖合并），外加 4 秒 `Timer` 兜底，以及窗口出现 / App 激活时重扫。`LanSharedItem.id` 为路径的 SHA-256 前 8 字节（稳定、刷新不变）；`/api/items` 返回 `id / name / size / dir / mod`（`mod` 为修改时间 Unix 秒）。
 
 ## 配置与数据
 

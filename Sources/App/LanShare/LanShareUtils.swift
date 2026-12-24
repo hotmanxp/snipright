@@ -3,6 +3,7 @@ import AppKit
 import Network
 import UniformTypeIdentifiers
 import CoreImage
+import CryptoKit
 
 /// 正在共享给局域网的文件 / 文件夹
 struct LanSharedItem: Identifiable, Equatable {
@@ -140,6 +141,24 @@ enum LanShareUtils {
         formatter.countStyle = .file
         formatter.allowedUnits = [.useAll]
         return formatter.string(fromByteCount: max(0, bytes))
+    }
+
+    /// 共享项的稳定 ID：由文件路径哈希得到，重启、刷新后保持不变
+    static func stableItemID(for path: String) -> String {
+        let digest = SHA256.hash(data: Data(path.utf8))
+        return digest.prefix(8).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static let itemDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "MM-dd HH:mm"
+        return formatter
+    }()
+
+    /// 列表里展示的短时间（月-日 时:分）
+    static func shortDateText(_ date: Date) -> String {
+        itemDateFormatter.string(from: date)
     }
 
     /// 用 ditto 把文件夹压缩为 ZIP（保留顶层文件夹与资源分支）

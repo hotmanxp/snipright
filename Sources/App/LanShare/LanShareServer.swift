@@ -339,8 +339,10 @@ fileprivate final class LanHTTPConnection {
         case ("GET", "/api/info"):
             sendJSON(server.infoPayload())
         case ("GET", "/api/items"):
+            // 列表已按修改时间倒序排好（最新在前）；mod 为修改时间（Unix 秒）
             let items = server.itemsSnapshot().map { item -> [String: Any] in
-                ["id": item.id, "name": item.name, "size": item.size, "dir": item.isDirectory]
+                ["id": item.id, "name": item.name, "size": item.size, "dir": item.isDirectory,
+                 "mod": item.modified?.timeIntervalSince1970 ?? 0]
             }
             sendJSON(["ok": true, "items": items])
         case ("GET", let p) where p.hasPrefix("/download/"):

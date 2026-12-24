@@ -324,8 +324,26 @@ public struct LanShareConfig: Codable, Equatable {
     public var allowUpload = true
     /// 自动接收文件；关闭后每次接收前都会询问
     public var autoAccept = true
+    /// 自动同步的文件夹：目录里的文件会逐个出现在共享列表中，增删改实时刷新
+    public var autoSyncFolders: [String] = []
 
     public init() {}
+
+    enum CodingKeys: String, CodingKey {
+        case enabled, deviceName, port, receiveFolder, allowUpload, autoAccept, autoSyncFolders
+    }
+
+    /// 容错解码：旧版本 config.json 缺少新增字段时回退到默认值
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+        deviceName = try c.decodeIfPresent(String.self, forKey: .deviceName) ?? ""
+        port = try c.decodeIfPresent(Int.self, forKey: .port) ?? 39271
+        receiveFolder = try c.decodeIfPresent(String.self, forKey: .receiveFolder) ?? "~/Downloads/SnipRight 接收"
+        allowUpload = try c.decodeIfPresent(Bool.self, forKey: .allowUpload) ?? true
+        autoAccept = try c.decodeIfPresent(Bool.self, forKey: .autoAccept) ?? true
+        autoSyncFolders = try c.decodeIfPresent([String].self, forKey: .autoSyncFolders) ?? []
+    }
 }
 
 // MARK: - 远程控制（被控端）
@@ -478,6 +496,14 @@ public var lanShare = LanShareConfig()
         menu.order = result
         // 规范化局域网端口
         if lanShare.port < 1024 || lanShare.port > 65535 { lanShare.port = 39271 }
+        // 自动同步文件夹：去空白、展开 ~、去重
+        var seenSyncFolders = Set<String>()
+        lanShare.autoSyncFolders = lanShare.autoSyncFolders.compactMap { raw in
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return nil }
+            let expanded = (trimmed as NSString).expandingTildeInPath
+            return seenSyncFolders.insert(expanded).inserted ? expanded : nil
+        }
     }
 
     // MARK: 默认数据

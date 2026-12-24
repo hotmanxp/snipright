@@ -110,6 +110,12 @@ footer { color: var(--sub); font-size: 12px; text-align: center; margin-top: 24p
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
     });
   }
+  function fmtTime(ts) {
+    if (!ts) return '';
+    var d = new Date(ts * 1000);
+    function pad(n) { return n < 10 ? '0' + n : String(n); }
+    return pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+  }
 
   function loadInfo() {
     fetch('/api/info', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (d) {
@@ -133,6 +139,8 @@ footer { color: var(--sub); font-size: 12px; text-align: center; margin-top: 24p
       box.innerHTML = items.map(function (it) {
         var icon = it.dir ? '📁' : '📄';
         var size = it.dir ? '文件夹 · 下载时自动压缩为 ZIP' : fmt(it.size);
+        var time = fmtTime(it.mod);
+        if (time) size += ' · ' + time;
         return '<div class="file"><div class="icon">' + icon + '</div><div class="meta">' +
           '<div class="name">' + esc(it.name) + '</div><div class="size">' + esc(size) + '</div></div>' +
           '<a class="btn ghost" href="/download/' + encodeURIComponent(it.id) + '">下载</a></div>';
@@ -169,6 +177,7 @@ footer { color: var(--sub); font-size: 12px; text-align: center; margin-top: 24p
         bar.style.width = '100%';
         st.className = 'st ok';
         st.textContent = '已完成';
+        loadItems(); // 上传成功后立即刷新共享列表，不等下一轮轮询
       } else {
         st.className = 'st bad';
         st.textContent = msg || ('失败（' + xhr.status + '）');

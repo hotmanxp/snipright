@@ -95,6 +95,7 @@ struct LanShareView: View {
         }
         .background(Color(nsColor: .windowBackgroundColor))
         .frame(minWidth: 780, minHeight: 600)
+        .onAppear { lan.refreshNow() }
     }
 
     private var footerNote: some View {
@@ -246,7 +247,7 @@ struct LanShareView: View {
 
     private var sharedCard: some View {
         SettingsSection(title: "共享的文件",
-                        footer: "局域网设备打开网页后即可下载这里的内容；文件夹会在下载时自动压缩为 ZIP。也可以把文件或文件夹直接拖到下方区域。") {
+                        footer: "列表按最近修改时间排列，最新修改或创建的在最上面；文件增删改会实时同步，无需重启。「添加文件夹…」会把整个文件夹打包为一个 ZIP；「自动同步文件夹…」会把里面的文件逐个列出并持续同步（新增、修改、删除自动刷新）。局域网设备打开网页后即可下载这里的内容。") {
             if lan.sharedItems.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "square.and.arrow.up.on.square")
@@ -273,6 +274,20 @@ struct LanShareView: View {
                 .background(RoundedRectangle(cornerRadius: 8)
                     .fill(isDropTargeted ? Color.accentColor.opacity(0.08) : Color.clear))
             }
+            if !model.config.lanShare.autoSyncFolders.isEmpty {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("自动同步文件夹")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 2)
+                        .padding(.bottom, 4)
+                    ForEach(Array(model.config.lanShare.autoSyncFolders.enumerated()), id: \.element) { index, folder in
+                        if index > 0 { Divider() }
+                        autoSyncFolderRow(folder)
+                    }
+                }
+                .padding(.horizontal, 2)
+            }
             HStack(spacing: 8) {
                 Button {
                     let urls = Dialogs.chooseFiles(title: "选择要共享的文件", allowsMultiple: true, directories: false)
@@ -285,6 +300,13 @@ struct LanShareView: View {
                     if !urls.isEmpty { lan.share(urls) }
                 } label: {
                     Label("添加文件夹…", systemImage: "folder.badge.plus")
+                }
+                Button {
+                    if let url = Dialogs.chooseDirectory(title: "选择要自动同步的文件夹") {
+                        lan.addAutoSyncFolder(url)
+                    }
+                } label: {
+                    Label("自动同步文件夹…", systemImage: "arrow.triangle.2.circlepath")
                 }
                 Spacer()
                 if !lan.sharedItems.isEmpty {
@@ -304,8 +326,15 @@ struct LanShareView: View {
         }
     }
 
+    private func sharedMetaText(_ item: LanSharedItem) -> String {
+        var parts: [String] = [item.isDirectory ? "文件夹" : LanShareUtils.humanSize(item.size)]
+        if let modified = item.modified { parts.append(LanShareUtils.shortDateText(modified)) }
+        return parts.joined(separator: " · ")
+    }
+
     private func sharedRow(_ item: LanSharedItem) -> some View {
-        HStack(spacing: 10) {
+        let auto = lan.isAutoSynced(item)
+        return HStack(spacing: 10) {
             Image(systemName: item.isDirectory ? "folder.fill" : "doc.fill")
                 .font(.system(size: 13))
                 .foregroundStyle(Color.accentColor)
@@ -315,13 +344,52 @@ struct LanShareView: View {
                     .font(.system(size: 13))
                     .lineLimit(1)
                     .truncationMode(.middle)
-                Text(item.isDirectory ? "文件夹" : LanShareUtils.humanSize(item.size))
+                Text(sharedMetaText(item))
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
+            if auto {
+                Text("自动同步")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1.5)
+                    .background(Capsule().fill(Color.secondary.opacity(0.12)))
+            }
             IconButton(symbol: "folder", help: "在访达中显示") { lan.revealShared(item) }
-            IconButton(symbol: "xmark.circle", help: "取消共享") { lan.removeShared(id: item.id) }
+            if !auto {
+                IconButton(symbol: "xmark.circle", help: "取消共享") { lan.removeShared(id: item.id) }
+            }
+        }
+        .padding(.vertical, 6)
+    }
+
+    private func autoSyncFolderRow(_ folder: String) -> some View {
+        let url = URL(fileURLWithPath: SharedUtils.expandPath(folder), isDirectory: true)
+        let count = lan.autoSyncedCount(in: folder)
+        return HStack(spacing: 10) {
+            Image(systemName: "arrow.triangle.2.circlepath")
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 22)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(url.lastPathComponent)
+                    .font(.system(size: 13))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text("自动同步 · \(count) 项 · 增删改实时刷新 · \(url.path)")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            Spacer(minLength: 8)
+            IconButton(symbol: "folder", help: "在访达中显示") {
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+            }
+            Button("停止同步") { lan.removeAutoSyncFolder(folder) }
+                .controlSize(.small)
         }
         .padding(.vertical, 6)
     }
