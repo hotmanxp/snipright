@@ -1,9 +1,9 @@
 # CuaNative（Computer Use 原生 helper）
 
-这里 vendored 了 DeepSeek Harness（DSH）0.3.0-rc.4 的 Computer Use macOS 原生 helper 源码，用于让 SnipRight 内置并分发 `dsh-cua-native`。
+这里 vendored 了 DeepSeek Harness（DSH）0.4.0-rc.1 的 Computer Use macOS 原生 helper 源码，用于让 SnipHelper 内置并分发 `dsh-cua-native`。
 
 - 来源：`https://github.com/hotmanxp/deepseek-harness`（同步自 DSH 上游）`packages/computer-use/cua-macos/native`
-- 同步提交：`a5a11142e4becdee612a14409f6f8311713d632d`（`dsh-v0.3.0-rc.4-264-ga5a11142e4`）
+- 同步提交：`a27af8b2726eccfcbdbffc1c79b5100248bb81bc`（`dsh-v0.4.0-rc.1`）
 - Swift 源码：`Sources/CuaNative/*.swift`（仅 `Main.swift` 适配：去掉 `@main`，改为 `public enum CuaNativeMain { @MainActor public static func run() }`，由 `Sources/App/SnipHelperMain.swift` 按参数调用）
 - 归属与许可证：`upstream.json`、`LICENSE.cua-driver`、`LICENSE.computer-use-icon`、`protocol.schema.json`、`generate-protocol.ts`、`UPSTREAM-README.zh.md`
 
@@ -12,7 +12,8 @@
 ```bash
 DSH=~/code/deepseek-harness/packages/computer-use/cua-macos/native
 cp "$DSH"/Sources/CuaNative/*.swift Sources/CuaNative/
-cp "$DSH"/{upstream.json,LICENSE.*,protocol.schema.json,generate-protocol.ts,README.zh.md} ThirdParty/CuaNative/
+cp "$DSH"/{upstream.json,LICENSE.*,protocol.schema.json,generate-protocol.ts} ThirdParty/CuaNative/
+cp "$DSH"/README.zh.md ThirdParty/CuaNative/UPSTREAM-README.zh.md
 ```
 
 同步后需重新应用 `Sources/CuaNative/Main.swift` 的适配（去掉 `@main`，导出 `CuaNativeMain.run()`）。如果 `NativeProtocol.generated.swift` 或协议有变化，同时更新 `ThirdParty/CuaNative/protocol.schema.json` 与 `upstream.json`。
