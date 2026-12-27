@@ -134,27 +134,37 @@ final class RemoteVideoEncoder {
 
     func requestKeyframe() {
         queue.async { [weak self] in
-            self?.forceKeyframe = true
+            guard let self, !self.isInvalidated else { return }
+            self.forceKeyframe = true
         }
     }
 
     func updateBitrate(_ bps: Int) {
         queue.async { [weak self] in
-            guard let self, let session = self.session else { return }
+            guard let self, !self.isInvalidated, let session = self.session else { return }
             self.bitrate = bps
             VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: bps))
         }
     }
 
+    /// 停采时同步排空并销毁 VTCompressionSession。
+    ///
+    /// 必须等 `CompleteFrames` 把在途帧全部输出、再 `Invalidate` 之后才能释放编码器：
+    /// VT 的 outputCallback 用未持有（unretained）的 refcon 回调，之前异步 invalidate
+    /// 时编码器可能先被释放，回调落到悬空指针上会直接 SIGSEGV；同时未确定性销毁的
+    /// VT 会话会一直占着内部像素缓冲（之前观察到的 128MB + 51.9MB 脏页）。
     func invalidate() {
-        queue.async { [weak self] in
-            guard let self, !self.isInvalidated else { return }
-            self.isInvalidated = true
-            if let session = self.session {
+        queue.sync {
+            guard !isInvalidated else { return }
+            isInvalidated = true
+            if let session {
                 VTCompressionSessionCompleteFrames(session, untilPresentationTimeStamp: .invalid)
                 VTCompressionSessionInvalidate(session)
+                self.session = nil
             }
-            self.session = nil
+            onConfig = nil
+            onEncoded = nil
+            onError = nil
         }
     }
 

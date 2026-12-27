@@ -137,14 +137,18 @@ final class RemoteCaptureEngine: NSObject, SCStreamDelegate, SCStreamOutput {
             if let error {
                 self.stateLock.lock()
                 let wasCurrent = gen == self.generation
+                let failedEncoder: RemoteVideoEncoder? = wasCurrent ? self.encoder : nil
                 if wasCurrent {
                     self.stream = nil
-                    self.encoder?.invalidate()
                     self.encoder = nil
                     self.running = false
                 }
                 self.stateLock.unlock()
-                if wasCurrent { completion(.failure(error)) }
+                if wasCurrent {
+                    try? newStream.removeStreamOutput(self, type: .screen)
+                    failedEncoder?.invalidate()
+                    completion(.failure(error))
+                }
                 return
             }
             self.stateLock.lock()
@@ -166,10 +170,13 @@ final class RemoteCaptureEngine: NSObject, SCStreamDelegate, SCStreamOutput {
         running = false
         outputSize = (0, 0)
         stateLock.unlock()
-        if let oldStream {
-            oldStream.stopCapture { _ in }
-        }
         oldEncoder?.invalidate()
+        if let oldStream {
+            // 让 SCStream 活到 stop 完成并移除 output，确保内部采集管线与像素缓冲随 stream 一起释放。
+            oldStream.stopCapture { [self] _ in
+                try? oldStream.removeStreamOutput(self, type: .screen)
+            }
+        }
     }
 
     func requestKeyframe() {
@@ -204,16 +211,18 @@ final class RemoteCaptureEngine: NSObject, SCStreamDelegate, SCStreamOutput {
     // MARK: - SCStreamOutput
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard type == .screen, sampleBuffer.isValid else { return }
-        if let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
-           let raw = attachments.first?[SCStreamFrameInfo.status] as? Int,
-           let status = SCFrameStatus(rawValue: raw), status != .complete {
-            return
+        autoreleasepool {
+            guard type == .screen, sampleBuffer.isValid else { return }
+            if let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
+               let raw = attachments.first?[SCStreamFrameInfo.status] as? Int,
+               let status = SCFrameStatus(rawValue: raw), status != .complete {
+                return
+            }
+            guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+            let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+            guard let encoder = activeEncoder(for: stream) else { return }
+            encoder.encode(pixelBuffer: pixelBuffer, presentationTime: pts)
         }
-        guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-        let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
-        guard let encoder = activeEncoder(for: stream) else { return }
-        encoder.encode(pixelBuffer: pixelBuffer, presentationTime: pts)
     }
 
     // MARK: - SCStreamDelegate
@@ -221,14 +230,16 @@ final class RemoteCaptureEngine: NSObject, SCStreamDelegate, SCStreamOutput {
     func stream(_ stream: SCStream, didStopWithError error: Error) {
         stateLock.lock()
         let wasCurrent = (self.stream === stream)
+        let stoppedEncoder: RemoteVideoEncoder? = wasCurrent ? encoder : nil
         if wasCurrent {
             self.stream = nil
-            encoder?.invalidate()
             encoder = nil
             running = false
         }
         stateLock.unlock()
         guard wasCurrent else { return }
+        try? stream.removeStreamOutput(self, type: .screen)
+        stoppedEncoder?.invalidate()
         onError?("屏幕采集已停止：\(error.localizedDescription)")
     }
 
