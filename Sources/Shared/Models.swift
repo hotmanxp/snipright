@@ -396,8 +396,34 @@ public struct RemoteHostConfig: Codable, Equatable {
     public var streamMode: RemoteStreamMode = .maxxing
     /// 被控端状态栏菜单是否显示已开启提示（保留）
     public var showInMenuBar = true
+    /// 是否允许控制端使用「远程终端」（被控端托管的 PTY 会话，默认开启）
+    public var allowTerminal = true
+
+    enum CodingKeys: String, CodingKey {
+        case enabled, port, codec, maxFrameRate, maxDimension, showCursor
+        case allowInput, allowClipboard, allowPublicAccess, streamMode, showInMenuBar
+        case allowTerminal
+    }
 
     public init() {}
+
+    /// 容错解码：旧版本 config.json 没有 allowTerminal 等新增字段时回退默认值，避免整份配置被重置
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = RemoteHostConfig()
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? d.enabled
+        port = try c.decodeIfPresent(Int.self, forKey: .port) ?? d.port
+        codec = try c.decodeIfPresent(RemoteVideoCodec.self, forKey: .codec) ?? d.codec
+        maxFrameRate = try c.decodeIfPresent(Int.self, forKey: .maxFrameRate) ?? d.maxFrameRate
+        maxDimension = try c.decodeIfPresent(Int.self, forKey: .maxDimension) ?? d.maxDimension
+        showCursor = try c.decodeIfPresent(Bool.self, forKey: .showCursor) ?? d.showCursor
+        allowInput = try c.decodeIfPresent(Bool.self, forKey: .allowInput) ?? d.allowInput
+        allowClipboard = try c.decodeIfPresent(Bool.self, forKey: .allowClipboard) ?? d.allowClipboard
+        allowPublicAccess = try c.decodeIfPresent(Bool.self, forKey: .allowPublicAccess) ?? d.allowPublicAccess
+        streamMode = try c.decodeIfPresent(RemoteStreamMode.self, forKey: .streamMode) ?? d.streamMode
+        showInMenuBar = try c.decodeIfPresent(Bool.self, forKey: .showInMenuBar) ?? d.showInMenuBar
+        allowTerminal = try c.decodeIfPresent(Bool.self, forKey: .allowTerminal) ?? d.allowTerminal
+    }
 
     public mutating func clamp() {
         if port < 1024 || port > 65535 { port = 7443 }

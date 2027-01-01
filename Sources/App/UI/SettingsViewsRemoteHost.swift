@@ -19,6 +19,7 @@ struct RemoteHostSettingsView: View {
             if snap.running { accessSection }
             streamSection
             controlSection
+            terminalSection
 
             Text("参考 TailRemote 的设计思路：零框架原生被控端 + 浏览器控制端，无需安装客户端、不依赖厂商中转服务器。本实现使用 HTTPS + WebSocket（tcp:7443）承载加密画面与控制通道，所有数据只在你自己的设备之间传输。")
                 .font(.caption)
@@ -283,6 +284,42 @@ struct RemoteHostSettingsView: View {
             get: { snap.selectedDisplayID ?? CGMainDisplayID() },
             set: { newValue in RemoteHostController.shared.selectDisplay(newValue) }
         )
+    }
+
+    // MARK: - 远程终端
+
+    private var terminalSection: some View {
+        SettingsSection(
+            title: "远程终端",
+            footer: "对齐 UU 远程「终端」：被控端在内置 PTY 会话里直接运行 shell（不经 sshd）。手机控制端进入「远程控制 → 更多 → 终端」即可接入；本机 Terminal 执行 SnipHelper term attach <会话名> 可接入同一个会话，两处看到的是同一份输出。会话随被控端停止一起结束；锁屏时控制端需先验证系统账户密码才能新建 / 接入（只验证不解锁）。"
+        ) {
+            Toggle("允许控制端使用远程终端", isOn: $model.config.remote.allowTerminal)
+            if snap.terminalSessions.isEmpty {
+                Text("暂无终端会话")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(snap.terminalSessions) { s in
+                    HStack(spacing: 8) {
+                        Circle()
+                            .fill(s.alive ? Color.green : Color.secondary.opacity(0.5))
+                            .frame(width: 8, height: 8)
+                        Text("#\(s.sid) \(s.name)")
+                            .font(.system(size: 12.5, weight: .medium))
+                        Text("\(s.alive ? "运行中" : "已结束") · \(s.cols)×\(s.rows) · \(s.shell) · 接入 \(s.attached)")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("终止") {
+                            _ = RemoteHostController.shared.terminals.kill(sid: UInt32(s.sid))
+                            RemoteHostController.shared.terminalSessionsDidChange()
+                        }
+                        .buttonStyle(.link)
+                        .font(.system(size: 12))
+                    }
+                }
+            }
+        }
     }
 
     // MARK: - 刷新与工具

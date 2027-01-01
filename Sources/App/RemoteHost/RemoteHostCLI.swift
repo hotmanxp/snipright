@@ -137,6 +137,21 @@ enum RemoteHostCLI {
                     }
                 }
             }
+            let allowTerminal = (state["allowTerminal"] as? Bool) ?? true
+            let termSessions = (state["terminalSessions"] as? [[String: Any]]) ?? []
+            if allowTerminal {
+                print("远程终端：已允许（会话 \(termSessions.count)/\(RemoteTerminalManager.maxSessions)）")
+                for s in termSessions {
+                    let sid = (s["sid"] as? Int) ?? 0
+                    let name = (s["name"] as? String) ?? ""
+                    let alive = (s["alive"] as? Bool) == true
+                    let cols = (s["cols"] as? Int) ?? 0
+                    let rows = (s["rows"] as? Int) ?? 0
+                    print("  · #\(sid) \(name) \(alive ? "运行中" : "已结束") \(cols)×\(rows)")
+                }
+            } else {
+                print("远程终端：已关闭")
+            }
         }
         if let error = state["lastError"] as? String, !error.isEmpty {
             print("最近错误：\(error)")
@@ -155,6 +170,7 @@ enum RemoteHostCLI {
           SnipHelper host open       打开 SnipHelper「偏好设置 → 远程控制」页面（显示二维码）
           SnipHelper host authorize 弹出「辅助功能（键鼠控制）」授权提示并打开系统设置
           SnipHelper host authorize-screen 弹出「屏幕录制」授权提示并打开系统设置
+          SnipHelper term list|new|attach|rename|kill  被控端远程终端会话管理（详见 SnipHelper term help）
 
         说明：
           · 默认监听 tcp:7443（HTTPS + WebSocket），浏览器打开地址或扫码即可控制；

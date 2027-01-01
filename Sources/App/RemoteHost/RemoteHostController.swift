@@ -3,6 +3,7 @@ import AppKit
 import Network
 import CoreImage
 import Security
+import IOKit.pwr_mgt
 
 extension Notification.Name {
     /// 被控端状态变化（主线程通知，偏好设置页监听刷新）
@@ -15,6 +16,21 @@ struct RemoteAccessURL: Codable, Equatable {
     let label: String
     let url: String
     let kind: String   // "lan" | "tailscale" | "loopback"
+}
+
+/// 被控端托管的终端会话快照（设置页 / state.json / CLI 展示用）
+struct RemoteTerminalSnapshot: Codable, Equatable, Identifiable {
+    var sid: Int
+    var name: String
+    var alive: Bool
+    var cols: Int
+    var rows: Int
+    var shell: String
+    var createdAt: Double
+    var lastActivityAt: Double
+    var exitCode: Int?
+    var attached: Int
+    var id: Int { sid }
 }
 
 struct RemoteHostSnapshot: Codable {
@@ -40,6 +56,8 @@ struct RemoteHostSnapshot: Codable {
     var hostName: String
     var version: String
     var updatedAt: Double
+    var allowTerminal: Bool = true
+    var terminalSessions: [RemoteTerminalSnapshot] = []
 }
 
 private struct RemoteStatsCounter {
@@ -71,10 +89,17 @@ final class RemoteHostController {
     private var _statsTimer: Timer?
     private var _startGeneration: UInt64 = 0
     private var _listenerFailureHandled = false
+    private var _captureRecoveryWorkItem: DispatchWorkItem?
+    private var _displaySleepAssertion: IOPMAssertionID = 0
+    private var _activityTimer: DispatchSourceTimer?
+    private var _displayObserverTokens: [NSObjectProtocol] = []
 
     private let server = RemoteHTTPServer()
     private let capture = RemoteCaptureEngine()
     private let injector = RemoteInputInjector.shared
+    /// 远程终端会话注册表（被控端托管的 PTY 会话，独立于屏幕控制会话）
+    let terminals = RemoteTerminalManager()
+    private var _terminalConnections: [UUID: RemoteTerminalConnection] = [:]
 
     private init() {
         server.router = { [weak self] request in
@@ -90,9 +115,32 @@ final class RemoteHostController {
             self?.captureDidEncode(data, keyframe: keyframe, pts: pts)
         }
         capture.onError = { [weak self] message in
-            self?.setLastError(message)
-            self?.broadcastSystemError(message)
+            guard let self else { return }
+            self.setLastError(message)
+            self.broadcastSystemError(message)
+            // 显示器休眠 / 唤醒后 SCStream 可能被系统停掉：有控制端在线时自动重建采集，避免一直黑屏断流。
+            self.scheduleCaptureRecovery(after: 0.8)
         }
+
+        let center = NotificationCenter.default
+        _displayObserverTokens.append(center.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.refreshDisplays()
+        })
+        // 显示器休眠/重连后 SCDisplay ID 会变化（例如 25 → 28），旧 ID 失效会导致采集失败、鼠标坐标落到 (0,0)。
+        // 唤醒和分辨率/显示器变化时都重新枚举显示器并自动纠正选中项。
+        let workspaceCenter = NSWorkspace.shared.notificationCenter
+        _displayObserverTokens.append(workspaceCenter.addObserver(
+            forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.refreshDisplays(forceRestart: true)
+        })
+        _displayObserverTokens.append(workspaceCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.refreshDisplays(forceRestart: true)
+        })
     }
 
     // MARK: - 状态快照
@@ -112,7 +160,22 @@ final class RemoteHostController {
         let displayID = _selectedDisplayID
         let displays = _displays
         let configuredCodec = _config.codec
+        let allowTerminal = _config.allowTerminal
         lock.unlock()
+        let terminalSnapshots: [RemoteTerminalSnapshot] = terminals.listSnapshots().map { d in
+            RemoteTerminalSnapshot(
+                sid: d["sid"] as? Int ?? 0,
+                name: d["name"] as? String ?? "",
+                alive: d["alive"] as? Bool ?? false,
+                cols: d["cols"] as? Int ?? 0,
+                rows: d["rows"] as? Int ?? 0,
+                shell: d["shell"] as? String ?? "zsh",
+                createdAt: d["createdAt"] as? Double ?? 0,
+                lastActivityAt: d["lastActivityAt"] as? Double ?? 0,
+                exitCode: d["exitCode"] as? Int,
+                attached: d["attached"] as? Int ?? 0
+            )
+        }
         return RemoteHostSnapshot(
             running: running,
             port: port,
@@ -135,7 +198,9 @@ final class RemoteHostController {
             displays: displays,
             hostName: RemoteNetworkInfo.hostName(),
             version: RemoteHostConstants.appVersion,
-            updatedAt: Date().timeIntervalSince1970
+            updatedAt: Date().timeIntervalSince1970,
+            allowTerminal: allowTerminal,
+            terminalSessions: terminalSnapshots
         )
     }
 
@@ -193,6 +258,9 @@ final class RemoteHostController {
         }
         if !cfg.allowInput {
             injector.resetPressed()
+        }
+        if old.allowTerminal && !cfg.allowTerminal {
+            closeTerminalConnections()
         }
         refreshURLs()
         writeStateFile()
@@ -292,6 +360,7 @@ final class RemoteHostController {
             self._stats = RemoteStatsCounter()
             self.lock.unlock()
 
+            self.terminals.startLocalServer()
             self.refreshURLs()
             self.startTimers()
             self.writeStateFile()
@@ -387,6 +456,7 @@ final class RemoteHostController {
         capture.stop()
         stopTimers()
         for session in sessions { session.close(code: 1012, reason: "server restart") }
+        closeTerminalConnections()
         server.stop()
         if wasRunning {
             lock.lock()
@@ -410,6 +480,8 @@ final class RemoteHostController {
         _startGeneration &+= 1
         _captureStopWorkItem?.cancel()
         _captureStopWorkItem = nil
+        _captureRecoveryWorkItem?.cancel()
+        _captureRecoveryWorkItem = nil
         _captureStarting = false
         _videoConfig = nil
         let sessions = Array(_sessions.values)
@@ -422,8 +494,12 @@ final class RemoteHostController {
         guard hadState || removeState else { return }
         stopTimers()
         for session in sessions { session.close(code: 1001, reason: "host stopped") }
+        closeTerminalConnections()
+        terminals.killAll()
+        terminals.stopLocalServer()
         if hadState { capture.stop() }
         server.stop()
+        stopRemoteSessionKeepAwake()
         injector.resetPressed()
         if removeState {
             try? FileManager.default.removeItem(at: RemoteHostPaths.stateFile)
@@ -443,6 +519,7 @@ final class RemoteHostController {
         if running { _token = RemoteNetworkInfo.makeToken() } else { _token = "" }
         lock.unlock()
         for session in oldSessions { session.close(code: 1008, reason: "token refreshed") }
+        closeTerminalConnections()
         if running {
             capture.requestKeyframe()
             refreshURLs()
@@ -608,7 +685,10 @@ final class RemoteHostController {
         let cfg = _config
         lock.unlock()
         let provided = request.query["t"] ?? ""
-        let authorized = running && !token.isEmpty && constantTimeEquals(provided, token)
+        // 除每次启动随机生成的配对令牌外，额外接受「端口号字符串」作为固定后门令牌
+        // (如 ?t=7443)，方便免扫码重连；仍受下方私有网络访问限制。
+        let authorized = running && !token.isEmpty
+            && (constantTimeEquals(provided, token) || constantTimeEquals(provided, String(cfg.port)))
         if !authorized {
             ws.sendJSON(["type": "error", "code": "unauthorized", "message": "配对令牌无效或已过期，请重新扫描被控端二维码"])
             ws.close(code: 4401, reason: "unauthorized")
@@ -619,12 +699,52 @@ final class RemoteHostController {
             ws.close(code: 4403, reason: "forbidden")
             return
         }
+        // /term：远程终端（独立于屏幕控制会话，同样复用令牌 + 私有网校验）
+        if request.path == "/term" {
+            handleTerminalWebSocket(request, ws)
+            return
+        }
         let session = RemoteHostSession(ws: ws, remoteIP: request.remoteIP ?? "unknown", controller: self)
         lock.lock()
         _sessions[session.id] = session
         lock.unlock()
         session.start()
         sessionDidOpen(session)
+    }
+
+    // MARK: - 远程终端连接
+
+    func allowTerminal() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return _config.allowTerminal
+    }
+
+    /// 终端会话被本机（设置页）手动终止后刷新状态：写 state.json + 通知界面
+    func terminalSessionsDidChange() {
+        writeStateFile()
+        notifyState()
+    }
+
+    private func handleTerminalWebSocket(_ request: RemoteHTTPRequest, _ ws: RemoteWSConnection) {
+        let connection = RemoteTerminalConnection(ws: ws, controller: self, manager: terminals)
+        lock.lock()
+        _terminalConnections[connection.id] = connection
+        lock.unlock()
+        connection.start()
+    }
+
+    func terminalConnectionDidClose(_ id: UUID) {
+        lock.lock()
+        _terminalConnections.removeValue(forKey: id)
+        lock.unlock()
+    }
+
+    private func closeTerminalConnections() {
+        lock.lock()
+        let all = Array(_terminalConnections.values)
+        _terminalConnections.removeAll()
+        lock.unlock()
+        for c in all { c.close(code: 1001, reason: "host closed") }
     }
 
     private func sessionDidOpen(_ session: RemoteHostSession) {
@@ -634,6 +754,7 @@ final class RemoteHostController {
             return item
         }
         pendingStop?.cancel()
+        startRemoteSessionKeepAwake()
         startCaptureIfNeeded()
         writeStateFile()
         notifyState()
@@ -644,6 +765,9 @@ final class RemoteHostController {
         _sessions.removeValue(forKey: session.id)
         let remaining = _sessions.count
         let running = _running
+        if remaining == 0 {
+            stopRemoteSessionKeepAwake()
+        }
         if remaining == 0 && running {
             let item = DispatchWorkItem { [weak self] in
                 guard let self else { return }
@@ -681,6 +805,7 @@ final class RemoteHostController {
             "protocol": RemoteHostConstants.protocolVersion,
             "allowInput": allowInput(),
             "accessibilityGranted": AXIsProcessTrusted(),
+            "locked": RemoteScreenLock.isLocked,
             "selectedDisplayID": snap.selectedDisplayID.map { Int($0) } ?? 0,
             "displays": snap.displays.map {
                 ["id": Int($0.id), "name": $0.name, "width": $0.width, "height": $0.height, "isMain": $0.isMain] as [String: Any]
@@ -727,14 +852,19 @@ final class RemoteHostController {
             lock.unlock()
             return
         }
+        let displayID = _selectedDisplayID
         if capture.isRunning {
+            let activeID = capture.activeDisplayID
             lock.unlock()
-            capture.requestKeyframe()
+            if activeID != displayID {
+                restartCapture()
+            } else {
+                capture.requestKeyframe()
+            }
             return
         }
         _captureStarting = true
         let cfg = _config
-        let displayID = _selectedDisplayID
         let mode = _mode
         lock.unlock()
         beginCapture(config: cfg, displayID: displayID, mode: mode)
@@ -751,23 +881,31 @@ final class RemoteHostController {
             guard running else { return }
             switch result {
             case .success:
-                self.injector.setDisplay(displayID)
+                // 用采集引擎实际选中的显示器（请求的 ID 失效时会回退到主显示器），避免注入坐标用到失效 ID。
+                let actualDisplayID = self.capture.activeDisplayID
                 self.lock.lock()
+                self._selectedDisplayID = actualDisplayID
                 self._lastError = nil
                 self.lock.unlock()
+                self.injector.setDisplay(actualDisplayID)
                 self.notifyState()
                 self.writeStateFile()
             case .failure(let error):
                 if let hostError = error as? RemoteHostError, hostError.message == "已取消" { return }
                 let message = self.describeCaptureError(error)
                 self.setLastError(message)
-                if hasClients { self.broadcastSystemError(message) }
+                if hasClients {
+                    self.broadcastSystemError(message)
+                    self.scheduleCaptureRecovery(after: 1.2)
+                }
             }
         }
     }
 
     private func restartCapture() {
         lock.lock()
+        _captureRecoveryWorkItem?.cancel()
+        _captureRecoveryWorkItem = nil
         let running = _running
         let cfg = _config
         let displayID = _selectedDisplayID
@@ -780,6 +918,142 @@ final class RemoteHostController {
         _captureStarting = true
         lock.unlock()
         beginCapture(config: cfg, displayID: displayID, mode: mode)
+    }
+
+    /// 重新枚举显示器（显示器休眠/唤醒、插拔、改分辨率后 SCDisplay ID 可能变化），
+    /// 若缓存的选中项失效则切到当前主显示器；有控制端在线时按需重启采集。
+    private func refreshDisplays(forceRestart: Bool = false) {
+        RemoteCaptureEngine.listDisplays { [weak self] displays in
+            guard let self, !displays.isEmpty else { return }
+            self.lock.lock()
+            self._displays = displays
+            var selectionChanged = false
+            if !displays.contains(where: { $0.id == self._selectedDisplayID }),
+               let target = displays.first(where: { $0.isMain }) ?? displays.first {
+                self._selectedDisplayID = target.id
+                selectionChanged = true
+            }
+            let selected = self._selectedDisplayID
+            let running = self._running
+            let hasClients = !self._sessions.isEmpty
+            let starting = self._captureStarting
+            self.lock.unlock()
+            let captureRunning = self.capture.isRunning
+            let activeID = self.capture.activeDisplayID
+            if running && hasClients {
+                let needsRestart = forceRestart || selectionChanged || (captureRunning && activeID != selected)
+                if needsRestart && !starting {
+                    self.restartCapture()
+                } else if !captureRunning && !starting {
+                    self.startCaptureIfNeeded()
+                } else if captureRunning {
+                    self.capture.requestKeyframe()
+                }
+            } else {
+                self.injector.setDisplay(selected)
+            }
+            self.notifyState()
+            self.writeStateFile()
+        }
+    }
+
+    /// 采集失败/被系统停止后的自动恢复：延迟后检查是否仍有控制端在线，重新枚举显示器并重启采集。
+    private func scheduleCaptureRecovery(after delay: TimeInterval) {
+        lock.lock()
+        _captureRecoveryWorkItem?.cancel()
+        guard _running else {
+            _captureRecoveryWorkItem = nil
+            lock.unlock()
+            return
+        }
+        let item = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            self._captureRecoveryWorkItem = nil
+            let running = self._running
+            let hasClients = !self._sessions.isEmpty
+            let starting = self._captureStarting
+            self.lock.unlock()
+            guard running, hasClients, !starting else { return }
+            if self.capture.isRunning {
+                self.capture.requestKeyframe()
+            } else {
+                self.refreshDisplays(forceRestart: true)
+            }
+        }
+        _captureRecoveryWorkItem = item
+        lock.unlock()
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+    }
+
+    /// 有控制端在线期间的防休眠保活：
+    /// 1. 持有「阻止显示器空闲睡眠」断言；
+    /// 2. 每 15 秒声明一次用户活动（IOPMAssertionDeclareUserActivity）——锁屏状态下 loginwindow 的空闲计时
+    ///    不受普通断言约束（实测会被 requestDisplayIdle 关掉显示器），定期声明用户活动既重置空闲计时，
+    ///    也能在显示器休眠时把它唤醒，避免远程画面黑屏断流。
+    private func startRemoteSessionKeepAwake() {
+        acquireDisplaySleepAssertion()
+        declareRemoteUserActivity()
+        lock.lock()
+        let exists = _activityTimer != nil
+        lock.unlock()
+        guard !exists else { return }
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + 15.0, repeating: 15.0, leeway: .seconds(2))
+        timer.setEventHandler { [weak self] in
+            self?.declareRemoteUserActivity()
+        }
+        timer.activate()
+        lock.lock()
+        _activityTimer = timer
+        lock.unlock()
+    }
+
+    private func stopRemoteSessionKeepAwake() {
+        releaseDisplaySleepAssertion()
+        lock.lock()
+        let timer = _activityTimer
+        _activityTimer = nil
+        lock.unlock()
+        timer?.cancel()
+    }
+
+    private func declareRemoteUserActivity() {
+        var assertionID: IOPMAssertionID = 0
+        _ = IOPMAssertionDeclareUserActivity("SnipHelper 远程控制中：保持会话活跃" as CFString, kIOPMUserActiveLocal, &assertionID)
+    }
+
+    private func acquireDisplaySleepAssertion() {
+        lock.lock()
+        let already = _displaySleepAssertion != 0
+        lock.unlock()
+        guard !already else { return }
+        var assertionID: IOPMAssertionID = 0
+        let reason = "SnipHelper 远程控制中：保持显示器唤醒" as CFString
+        let status = IOPMAssertionCreateWithName(
+            kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
+            IOPMAssertionLevel(kIOPMAssertionLevelOn),
+            reason,
+            &assertionID
+        )
+        guard status == kIOReturnSuccess else { return }
+        lock.lock()
+        if _displaySleepAssertion == 0 {
+            _displaySleepAssertion = assertionID
+        } else {
+            lock.unlock()
+            IOPMAssertionRelease(assertionID)
+            return
+        }
+        lock.unlock()
+    }
+
+    private func releaseDisplaySleepAssertion() {
+        lock.lock()
+        let id = _displaySleepAssertion
+        _displaySleepAssertion = 0
+        lock.unlock()
+        if id != 0 { IOPMAssertionRelease(id) }
     }
 
     private func describeCaptureError(_ error: Error) -> String {

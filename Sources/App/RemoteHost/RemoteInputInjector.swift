@@ -2,6 +2,18 @@ import Foundation
 import AppKit
 import ApplicationServices
 import CoreGraphics
+import IOKit.pwr_mgt
+
+/// 当前登录会话的锁屏状态（CGSSessionCopyCurrentDictionary 的 `CGSSessionScreenIsLocked`）。
+/// 锁屏界面 / 显示器休眠都会被置为 true，解锁后立刻变回 false。
+enum RemoteScreenLock {
+    static var isLocked: Bool {
+        guard let dict = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
+        if let value = dict["CGSSessionScreenIsLocked"] as? Bool { return value }
+        if let number = dict["CGSSessionScreenIsLocked"] as? NSNumber { return number.boolValue }
+        return false
+    }
+}
 
 /// 把浏览器控制端发来的鼠标 / 键盘 / 文本 / 剪贴板消息转换为 CGEvent 注入系统。
 /// 需要「辅助功能（Accessibility）」权限，否则事件会被系统丢弃。
@@ -48,6 +60,73 @@ final class RemoteInputInjector {
     /// 重置按下状态（会话断开时调用，避免鼠标键“卡住”）。
     func resetPressed() {
         queue.async { self.pressedButton = nil }
+    }
+
+    // MARK: - 锁屏自动解锁
+
+    /// 当前会话是否处于锁屏（登出 / 锁屏界面）。`CGSSessionScreenIsLocked` 在解锁后立即变回 false。
+    static var isScreenLocked: Bool { RemoteScreenLock.isLocked }
+
+    /// 尝试解锁锁屏：先唤醒显示器并等锁屏认证界面就绪 → 退格清空密码框 → 输入密码 → 回车，
+    /// 并在 6 秒内轮询是否解锁成功。只在「当前确实锁屏」时注入；回调在输入串行队列上调用。
+    func unlockScreen(password: String, completion: @escaping (Bool) -> Void) {
+        guard !password.isEmpty else { completion(false); return }
+        queue.async {
+            guard RemoteScreenLock.isLocked else { completion(true); return }
+            // 注意：这台机器上显示器休眠后 CGDisplayIsAsleep 仍返回 0（实测），不能依赖它判断。
+            // 直接声明用户活动唤醒显示器（已唤醒时也无害）；显示器休眠时直接发合成按键会被
+            // loginwindow 的 _wakeForIncomingMessage 吞掉，所以固定等锁屏认证 UI 就绪（日志实测约 0.8s）再输入。
+            var assertionID: IOPMAssertionID = 0
+            _ = IOPMAssertionDeclareUserActivity("SnipHelper 远程解锁唤醒显示器" as CFString, kIOPMUserActiveLocal, &assertionID)
+            self.queue.asyncAfter(deadline: .now() + 1.4) {
+                guard RemoteScreenLock.isLocked else { completion(true); return }
+                self.performUnlock(password: password, completion: completion)
+            }
+        }
+    }
+
+    private func performUnlock(password: String, completion: @escaping (Bool) -> Void) {
+        let source = CGEventSource(stateID: .hidSystemState)
+        // 锁屏密码框可能残留上次输入（例如手动输到一半），先退格清干净。
+        // 锁屏安全输入框不接受 Cmd+A 全选，退格最稳妥。
+        if let backspace = Self.keyCode(for: "Backspace") {
+            for _ in 0..<40 {
+                Self.postKey(backspace, down: true, source: source)
+                Self.postKey(backspace, down: false, source: source)
+            }
+        }
+        typeUnicode(password)
+        queue.asyncAfter(deadline: .now() + 0.35) {
+            // 锁屏界面会忽略虚拟键码 36 的回车键，只能发 Unicode 回车；且只在 keyDown 上带字符，
+            // 避免 keyUp 再次触发一次提交（连续两次认证会让后一次空密码失败，干扰返回结果）。
+            self.submitUnicodeReturn()
+            self.waitForUnlock(deadline: Date().addingTimeInterval(6.0), completion: completion)
+        }
+    }
+
+    private func submitUnicodeReturn() {
+        let source = CGEventSource(stateID: .hidSystemState)
+        let units: [UniChar] = [0x000D]
+        if let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true) {
+            down.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+            down.post(tap: .cghidEventTap)
+        }
+        if let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false) {
+            up.post(tap: .cghidEventTap)
+        }
+    }
+
+    private func waitForUnlock(deadline: Date, completion: @escaping (Bool) -> Void) {
+        if !RemoteScreenLock.isLocked { completion(true); return }
+        if Date() >= deadline { completion(false); return }
+        queue.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            self?.waitForUnlock(deadline: deadline, completion: completion)
+        }
+    }
+
+    private static func postKey(_ keyCode: CGKeyCode, down: Bool, source: CGEventSource?) {
+        guard let event = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: down) else { return }
+        event.post(tap: .cghidEventTap)
     }
 
     func copyToPasteboard(_ text: String) {
@@ -97,11 +176,30 @@ final class RemoteInputInjector {
         }
     }
 
+    /// 选中的显示器 ID 可能因为显示器休眠/重连/改分辨率而失效（CGDisplayBounds 返回零矩形），
+    /// 这时必须回退到当前主显示器，否则所有鼠标坐标都会落到 (0,0) 触发左上角「使显示器进入睡眠」的触发角。
+    private func resolvedDisplayID() -> CGDirectDisplayID {
+        let bounds = CGDisplayBounds(displayID)
+        if bounds.width >= 2, bounds.height >= 2, CGDisplayIsOnline(displayID) != 0 {
+            return displayID
+        }
+        let main = CGMainDisplayID()
+        displayID = main
+        return main
+    }
+
     private func globalPoint(_ message: [String: Any]) -> CGPoint? {
         guard let nx = message["x"] as? Double, let ny = message["y"] as? Double else { return nil }
-        let bounds = CGDisplayBounds(displayID)
-        let x = bounds.minX + CGFloat(max(0, min(1, nx))) * bounds.width
-        let y = bounds.minY + CGFloat(max(0, min(1, ny))) * bounds.height
+        let id = resolvedDisplayID()
+        let bounds = CGDisplayBounds(id)
+        guard bounds.width >= 2, bounds.height >= 2 else { return nil }
+        // 四周留 5pt 内边距：实测光标停在本机左上角 (0,0)/(1,1) 都会触发「触发角 → 使显示器进入睡眠」，
+        // 内缩 5pt 后坐标不会落进触发角区域（避免远程滑动鼠标时黑屏断流）。
+        let inset: CGFloat = 5
+        let usableW = max(1, bounds.width - inset * 2)
+        let usableH = max(1, bounds.height - inset * 2)
+        let x = bounds.minX + inset + CGFloat(max(0, min(1, nx))) * usableW
+        let y = bounds.minY + inset + CGFloat(max(0, min(1, ny))) * usableH
         return CGPoint(x: x, y: y)
     }
 

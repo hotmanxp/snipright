@@ -16,6 +16,9 @@ final class RemoteHostSession {
     private var lastInputDeniedAt: TimeInterval = 0
     private var lastAXCheckAt: TimeInterval = 0
     private var lastAXTrusted = false
+    private let unlockLock = NSLock()
+    private var lastUnlockAttemptAt: TimeInterval = 0
+    private var unlockInFlight = false
 
     private struct UploadState {
         let id: Int
@@ -84,7 +87,9 @@ final class RemoteHostSession {
         guard let controller else { return }
         switch type {
         case "ping":
-            ws.sendJSON(["type": "pong", "t": object["t"] ?? 0])
+            ws.sendJSON(["type": "pong", "t": object["t"] ?? 0, "locked": RemoteScreenLock.isLocked])
+        case "unlock":
+            handleUnlock(object)
         case "mouse":
             if inputAllowed() { RemoteInputInjector.shared.handleMouse(object) }
         case "key":
@@ -124,6 +129,50 @@ final class RemoteHostSession {
             handleUploadEnd(object)
         default:
             break
+        }
+    }
+
+    // MARK: - 锁屏自动解锁
+
+    /// 手机控制端发来「解锁」：仅在当前确实锁屏、已授权键鼠且未处于尝试冷却期时，
+    /// 清空密码框 → 输入密码 → 回车，并把最终锁屏状态回给控制端。
+    private func handleUnlock(_ object: [String: Any]) {
+        let password = (object["password"] as? String) ?? ""
+        guard !password.isEmpty else {
+            ws.sendJSON(["type": "unlock-result", "ok": false, "locked": RemoteScreenLock.isLocked, "reason": "empty-password"])
+            return
+        }
+        guard controller?.allowInput() == true, freshAccessibilityTrusted() else {
+            ws.sendJSON(["type": "unlock-result", "ok": false, "locked": RemoteScreenLock.isLocked, "reason": "permission"])
+            return
+        }
+        if !RemoteScreenLock.isLocked {
+            ws.sendJSON(["type": "unlock-result", "ok": true, "locked": false, "reason": "already-unlocked"])
+            return
+        }
+        unlockLock.lock()
+        let now = CFAbsoluteTimeGetCurrent()
+        if unlockInFlight || now - lastUnlockAttemptAt < 6.0 {
+            unlockLock.unlock()
+            ws.sendJSON(["type": "unlock-result", "ok": false, "locked": true, "reason": "throttled"])
+            return
+        }
+        unlockInFlight = true
+        lastUnlockAttemptAt = now
+        unlockLock.unlock()
+        RemoteInputInjector.shared.unlockScreen(password: password) { [weak self] ok in
+            guard let self else { return }
+            self.unlockLock.lock()
+            self.unlockInFlight = false
+            self.unlockLock.unlock()
+            let locked = RemoteScreenLock.isLocked
+            let success = ok && !locked
+            self.ws.sendJSON([
+                "type": "unlock-result",
+                "ok": success,
+                "locked": locked,
+                "reason": success ? "unlocked" : "failed",
+            ])
         }
     }
 

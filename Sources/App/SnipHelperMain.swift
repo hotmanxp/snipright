@@ -17,6 +17,10 @@ import CuaNative
             RemoteHostCLI.run(Array(arguments.dropFirst(2)))
             return
         }
+        if arguments.count > 1, arguments[1] == "term" {
+            RemoteTerminalCLI.run(Array(arguments.dropFirst(2)))
+            return
+        }
         let application = NSApplication.shared
         let delegate = AppDelegate()
         application.delegate = delegate

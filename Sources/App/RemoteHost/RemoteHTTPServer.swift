@@ -135,6 +135,16 @@ final class RemoteWSConnection {
         }
     }
 
+    /// 发送一帧二进制消息（与 sendText 共用同一条有序队列，保证终端「JSON 控制 + 二进制输出」顺序不乱）。
+    func sendBinary(_ data: Data) {
+        let frame = RemoteWSEncoder.binary(data)
+        queue.async { [weak self] in
+            guard let self, !self.closed, !self.closing else { return }
+            self.textQueue.append(frame)
+            self.pumpText()
+        }
+    }
+
     func sendJSON(_ object: [String: Any]) {
         guard let data = try? JSONSerialization.data(withJSONObject: object, options: []) else { return }
         sendText(String(decoding: data, as: UTF8.self))

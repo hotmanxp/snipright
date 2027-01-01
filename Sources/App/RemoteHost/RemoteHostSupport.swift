@@ -10,6 +10,7 @@ enum RemoteHostPaths {
     static var keyPEM: URL { dir.appendingPathComponent("key.pem") }
     static var sanFile: URL { dir.appendingPathComponent("identity.san") }
     static var stateFile: URL { dir.appendingPathComponent("state.json") }
+    static var termSocket: URL { dir.appendingPathComponent("term.sock") }
 
     static func ensureDir() {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
