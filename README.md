@@ -66,7 +66,7 @@
 
 ### 四、远程控制被控端（对标 TailRemote）
 
-**入口**：偏好设置 → 远程控制（状态栏菜单「远程控制：已开启 / 已关闭」「远程控制二维码与地址…」），或命令行 `SnipHelper host <start|stop|status|url|open|authorize|authorize-screen>`。
+**入口**：偏好设置 → 远程控制（状态栏菜单「远程控制：已开启 / 已关闭」「远程控制二维码与地址…」），或命令行 `ZaiHelper host <start|stop|status|url|open|authorize|authorize-screen>`。
 
 - **原生被控端**：ScreenCaptureKit 采集屏幕 + VideoToolbox 硬件编码（H.264 High 默认 / HEVC 可选），不依赖 WebRTC、Electron 或中转服务器
 - **浏览器免装控制端**：`https://<主机>:7443/?t=<令牌>`，内嵌单文件页面（WebSocket + WebCodecs `VideoDecoder` 硬件解码、指针 / 触控 / 滚轮 / 键盘 / 中文输入法、全屏、画质与码率模式切换）
@@ -77,9 +77,9 @@
 - **锁屏状态与远程解锁**：`hello` 与 `pong` 携带 `locked`（`CGSessionCopyCurrentDictionary()[CGSSessionScreenIsLocked]`）；控制端可发 `{"type":"unlock","password":"…"}`：被控端仅在真实锁屏 + 已授权辅助功能时，必要时先用用户活动断言唤醒休眠显示器并等待锁屏认证 UI 就绪 → 清空锁屏密码框（退格 40 次）→ Unicode 注入密码 → 仅 keyDown 携带 Unicode `"\r"` 提交（锁屏忽略虚拟键码 36 回车；避免 keyUp 二次提交导致空密码失败）→ 6 秒内轮询锁屏状态后回 `{"type":"unlock-result","ok":…,"locked":…,"reason":"unlocked|failed|already-unlocked|permission|empty-password|throttled"}`，单会话 6 秒冷却
 - **多显示器与自适应**：设置页或控制端选择显示器；无客户端 2.5 秒后自动停止采集，新客户端连接时恢复并强制关键帧；队列积压时丢帧并请求关键帧。监听显示器参数变化 / 唤醒通知重新枚举显示器：SCDisplay ID 变化（如休眠重连后 25 → 28）时自动切到当前主显示器并重启采集，注入坐标也按实际采集显示器换算（失效 ID 回退主显示器）；坐标映射四周内缩 5pt，避免远程滑块落到屏幕角落误触「触发角 → 使显示器睡眠」（否则会黑屏断流并重新锁屏）。有控制端在线期间持有 PreventUserIdleDisplaySleep 断言并每 15 秒声明用户活动（锁屏状态下 loginwindow 的空闲计时不受普通断言约束，实测会被 requestDisplayIdle 关显示器；定期声明既重置计时也能唤醒休眠显示器）；采集被系统停止时自动重试恢复
 - **安全边界**：默认只接受回环 / 局域网 / Tailscale（100.64.0.0/10）等私有地址，非私有 IP 返回 403 / 关闭码 4403；必须携带配对令牌（无效令牌返回 4401）；TLS 使用自签证书（`~/Library/Application Support/SnipRight/RemoteHost/`，SAN 自动包含本机主机名 / IP / Tailscale 地址），证书私钥仅保存在进程内存，不写钥匙串；`allowPublicAccess` 默认关闭
-- **权限要求**：屏幕录制（采集画面）+ 辅助功能（键鼠注入）。设置页点「去授权」会触发系统授权提示并打开系统设置；若辅助功能列表里没有 SnipHelper，点列表下方「+」添加 `/Applications/SnipHelper.app` 并打开开关。ad-hoc 签名绑定二进制哈希，每次重新编译安装后都需要重新授权；授权后无需重启，设置页与控制端会自动刷新状态
+- **权限要求**：屏幕录制（采集画面）+ 辅助功能（键鼠注入）。设置页点「去授权」会触发系统授权提示并打开系统设置；若辅助功能列表里没有 ZaiHelper，点列表下方「+」添加 `/Applications/ZaiHelper.app` 并打开开关。ad-hoc 签名绑定二进制哈希，每次重新编译安装后都需要重新授权；授权后无需重启，设置页与控制端会自动刷新状态
 - **设置项**：监听端口（默认 7443）、编码器（H.264 / HEVC）、帧率上限（30 / 60 / 120）、分辨率上限（1280 / 1920 / 2560 / 3840）、是否绘制指针、默认码率模式（Maxxing / Data Saver）、是否允许键鼠注入、是否允许写剪贴板、是否允许公网访问；运行中修改端口 / 编码 / 帧率等会自动重启服务或采集
-- **命令行**（`SnipHelper host …`）：
+- **命令行**（`ZaiHelper host …`）：
   - `start`：启动被控端（App 未运行时以 `--remote-start` 拉起源于后台）
   - `status`：查看运行状态、权限、实时码率与连接地址
   - `url`：逐行输出可用于浏览器打开的地址
@@ -94,22 +94,22 @@ Tailscale 场景：本机运行 Tailscale 后，把对端加入同一 tailnet �
 
 1. 构建（见下文）后执行 `./scripts/install.sh`，或手动：
    ```bash
-   cp -R build/SnipHelper.app /Applications/
-   /usr/bin/pluginkit -a "/Applications/SnipHelper.app/Contents/PlugIns/SnipRightFinder.appex"
+   cp -R build/ZaiHelper.app /Applications/
+   /usr/bin/pluginkit -a "/Applications/ZaiHelper.app/Contents/PlugIns/SnipRightFinder.appex"
    /usr/bin/pluginkit -e use -i com.snipright.app.finder
-   open /Applications/SnipHelper.app
+   open /Applications/ZaiHelper.app
    ```
-2. **启用访达扩展**：应用启动后状态栏出现取景框图标。打开「偏好设置 → 通用」，确认「访达右键扩展」显示“已启用”（否则点击「启用 Finder 扩展」/「重启访达」）。也可在「系统设置 → 通用 → 登录项与扩展 → 文件提供程序 / 访达扩展」中勾选 SnipHelper。
-3. **屏幕录制权限**：首次按 `F1` 截图或取色时，按系统提示在「系统设置 → 隐私与安全性 → 录屏与系统录音」中打开 SnipHelper 的开关（需触控 ID / 密码确认），然后重新启动 SnipHelper。未授权前应用不会打开空白的截图遮罩。
+2. **启用访达扩展**：应用启动后状态栏出现取景框图标。打开「偏好设置 → 通用」，确认「访达右键扩展」显示“已启用”（否则点击「启用 Finder 扩展」/「重启访达」）。也可在「系统设置 → 通用 → 登录项与扩展 → 文件提供程序 / 访达扩展」中勾选 ZaiHelper。
+3. **屏幕录制权限**：首次按 `F1` 截图或取色时，按系统提示在「系统设置 → 隐私与安全性 → 录屏与系统录音」中打开 ZaiHelper 的开关（需触控 ID / 密码确认），然后重新启动 ZaiHelper。未授权前应用不会打开空白的截图遮罩。
 4. 在访达中右键任意文件、文件夹或空白处即可看到 SnipRight 菜单；按 `⌥⌘M` 可在鼠标位置弹出当前选中项的快捷右键菜单。
-5. **本地网络权限**：首次开启「局域网传输」时，macOS 会请求「本地网络」访问权限（用于 Bonjour 广播与接受局域网连接），请点「允许」；若误点拒绝，可在「系统设置 → 隐私与安全性 → 本地网络」中重新打开 SnipHelper 的开关。
+5. **本地网络权限**：首次开启「局域网传输」时，macOS 会请求「本地网络」访问权限（用于 Bonjour 广播与接受局域网连接），请点「允许」；若误点拒绝，可在「系统设置 → 隐私与安全性 → 本地网络」中重新打开 ZaiHelper 的开关。
 
 ## 构建
 
 环境要求：macOS 14.0+，命令行工具（Swift 6），可选 Xcode 与 [XcodeGen](https://github.com/yonaskolb/XcodeGen)。
 
 - **推荐：`./scripts/build.sh`**
-  直接调用 `swiftc` 编译单一主程序（SnipRight 功能 + CUA helper）与访达扩展、组装 `build/SnipHelper.app` 并 ad-hoc 签名（不需要同意 Xcode 许可协议，也不需要打开 Xcode）。若 `/Applications/Xcode.app` 存在则优先使用其工具链与 SDK，否则回退到 CommandLineTools。
+  直接调用 `swiftc` 编译单一主程序（SnipRight 功能 + CUA helper）与访达扩展、组装 `build/ZaiHelper.app` 并 ad-hoc 签名（不需要同意 Xcode 许可协议，也不需要打开 Xcode）。若 `/Applications/Xcode.app` 存在则优先使用其工具链与 SDK，否则回退到 CommandLineTools。
 - **Xcode 工程（可选）**：
   ```bash
   xcodegen generate --spec project.yml   # 生成 SnipRight.xcodeproj
@@ -117,14 +117,14 @@ Tailscale 场景：本机运行 Tailscale 后，把对端加入同一 tailnet �
   ```
   工程配置见 `project.yml`：`SnipRight`（应用，非沙盒）嵌入 `SnipRightFinder`（访达扩展，启用 App Sandbox，`Resources/FinderExt.entitlements`）。
 
-## 单一 App：SnipHelper（SnipRight 功能 + CUA helper）
+## 单一 App：ZaiHelper（SnipRight 功能 + CUA helper）
 
-构建产物是单一 App `build/SnipHelper.app`（`./scripts/install.sh` 安装到 `/Applications/SnipHelper.app`，并移除旧 `/Applications/SnipRight.app`）。它同时包含：
+构建产物是单一 App `build/ZaiHelper.app`（`./scripts/install.sh` 安装到 `/Applications/ZaiHelper.app`，并移除旧 `/Applications/SnipRight.app`）。它同时包含：
 
 - 原 SnipRight 的截图 / 贴图 / 取色 / 右键助手功能（原 `Sources/App`、`Sources/Shared`），以及内嵌的访达扩展 `Contents/PlugIns/SnipRightFinder.appex`；
 - DeepSeek Harness 0.3.0-rc.4 的 Computer Use 原生 helper 源码（`Sources/CuaNative/`，归属与许可证见 `ThirdParty/CuaNative/`），以 `CuaNative` 静态模块并入同一个可执行文件。
 
-入口分发（`Sources/App/SnipHelperMain.swift`）：
+入口分发（`Sources/App/ZaiHelperMain.swift`）：
 
 - 普通启动：运行 SnipRight 原有菜单栏应用；
 - 带 `--serve` / `--ensure-shared` 参数启动：运行 CUA helper（`CuaNativeMain.run()`）；
@@ -134,12 +134,12 @@ Tailscale 场景：本机运行 Tailscale 后，把对端加入同一 tailnet �
 DSH `cua-macos` provider 的 `helperPath` 指向主可执行文件即可：
 
 ```
-/Applications/SnipHelper.app/Contents/MacOS/SnipHelper
+/Applications/ZaiHelper.app/Contents/MacOS/ZaiHelper
 ```
 
 （知伴 / opencc-web 的 `computer-use` 内置 mod 已默认探测该路径，见其 `packages/mods/computer-use/server.cjs`。）
 
-Bundle ID 保持 `com.snipright.app`（访达扩展为 `com.snipright.app.finder`）。`SnipHelper.app` 是独立顶层 `.app`，DSH 直接启动它，不会复制副本到 `~/Library/Application Support/DeepSeek Harness/Computer Use/`。首次使用需在「系统设置 → 隐私与安全性」中为 **SnipHelper** 授予「辅助功能」与「屏幕录制」权限。
+Bundle ID 保持 `com.snipright.app`（访达扩展为 `com.snipright.app.finder`）。`ZaiHelper.app` 是独立顶层 `.app`，DSH 直接启动它，不会复制副本到 `~/Library/Application Support/DeepSeek Harness/Computer Use/`。首次使用需在「系统设置 → 隐私与安全性」中为 **ZaiHelper** 授予「辅助功能」与「屏幕录制」权限。
 
 ## 项目结构
 
@@ -205,7 +205,7 @@ snipright/
 │   ├── gen_templates.py            生成 Office 模板
 │   └── make_icon.swift             绘制应用图标
 ├── project.yml                     XcodeGen 工程定义
-└── build/SnipHelper.app            构建产物（SnipRight 功能 + CUA helper）
+└── build/ZaiHelper.app            构建产物（SnipRight 功能 + CUA helper）
 ```
 
 ## 实现要点

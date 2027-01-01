@@ -658,15 +658,68 @@ final class RemoteHostController {
             return .text("ok")
         case "/favicon.ico":
             return .empty()
+        case "/api/update/check":
+            guard updateRequestAuthorized(request) else {
+                return .json(["error": "配对令牌无效或已过期"], status: 401)
+            }
+            guard let pkg = AppUpdateStore.currentPackage() else {
+                return .json(["error": "尚未发布 lan-agent 更新包"], status: 404)
+            }
+            return .json(updateJSON(pkg))
+        case "/api/update/download":
+            guard updateRequestAuthorized(request) else {
+                return .json(["error": "配对令牌无效或已过期"], status: 401)
+            }
+            guard let pkg = AppUpdateStore.currentPackage() else {
+                return .json(["error": "尚未发布 lan-agent 更新包"], status: 404)
+            }
+            var extra: [String: String] = [:]
+            if !pkg.sha256.isEmpty { extra["X-Checksum-SHA256"] = pkg.sha256 }
+            if let response = RemoteHTTPResponse.file(
+                url: pkg.fileURL,
+                contentType: "application/vnd.android.package-archive",
+                downloadName: pkg.manifest.file,
+                extraHeaders: extra
+            ) {
+                return response
+            }
+            return .json(["error": "更新包读取失败"], status: 500)
         default:
             return .text("Not Found", status: 404)
         }
     }
 
+    /// 应用更新接口沿用被控端令牌校验：配对令牌或端口号后门令牌，仍受私有网络限制。
+    private func updateRequestAuthorized(_ request: RemoteHTTPRequest) -> Bool {
+        lock.lock()
+        let token = _token
+        let port = _config.port
+        let running = _running
+        lock.unlock()
+        guard running, !token.isEmpty else { return false }
+        let provided = request.query["t"] ?? request.headers["x-zai-token"] ?? ""
+        return constantTimeEquals(provided, token) || constantTimeEquals(provided, String(port))
+    }
+
+    private func updateJSON(_ pkg: AppUpdatePackage) -> [String: Any] {
+        var dict: [String: Any] = [
+            "app": "lan-agent",
+            "versionCode": pkg.manifest.versionCode,
+            "versionName": pkg.manifest.versionName,
+            "fileName": pkg.manifest.file,
+            "sizeBytes": pkg.sizeBytes,
+            "downloadPath": "/api/update/download",
+        ]
+        if !pkg.sha256.isEmpty { dict["sha256"] = pkg.sha256 }
+        if let notes = pkg.manifest.notes, !notes.isEmpty { dict["notes"] = notes }
+        if let publishedAt = pkg.manifest.publishedAt { dict["publishedAt"] = publishedAt }
+        return dict
+    }
+
     private func statusJSON(running: Bool) -> [String: Any] {
         let snap = snapshot()
         return [
-            "app": "SnipRight Remote Host",
+            "app": "ZaiHelper",
             "version": RemoteHostConstants.appVersion,
             "protocol": RemoteHostConstants.protocolVersion,
             "host": snap.hostName,
@@ -1020,7 +1073,7 @@ final class RemoteHostController {
 
     private func declareRemoteUserActivity() {
         var assertionID: IOPMAssertionID = 0
-        _ = IOPMAssertionDeclareUserActivity("SnipHelper 远程控制中：保持会话活跃" as CFString, kIOPMUserActiveLocal, &assertionID)
+        _ = IOPMAssertionDeclareUserActivity("ZaiHelper 远程控制中：保持会话活跃" as CFString, kIOPMUserActiveLocal, &assertionID)
     }
 
     private func acquireDisplaySleepAssertion() {
@@ -1029,7 +1082,7 @@ final class RemoteHostController {
         lock.unlock()
         guard !already else { return }
         var assertionID: IOPMAssertionID = 0
-        let reason = "SnipHelper 远程控制中：保持显示器唤醒" as CFString
+        let reason = "ZaiHelper 远程控制中：保持显示器唤醒" as CFString
         let status = IOPMAssertionCreateWithName(
             kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
             IOPMAssertionLevel(kIOPMAssertionLevelOn),
@@ -1059,7 +1112,7 @@ final class RemoteHostController {
     private func describeCaptureError(_ error: Error) -> String {
         let nsError = error as NSError
         if nsError.domain == "com.apple.ScreenCaptureKit.SCStreamErrorDomain" || nsError.code == -3801 || nsError.code == -3807 {
-            return "无法采集屏幕：请在「系统设置 → 隐私与安全性 → 录屏与系统录音」中为 SnipHelper 授权，然后重新开启被控端服务（错误 \(nsError.code)）"
+            return "无法采集屏幕：请在「系统设置 → 隐私与安全性 → 录屏与系统录音」中为 ZaiHelper 授权，然后重新开启被控端服务（错误 \(nsError.code)）"
         }
         return "无法采集屏幕：\(error.localizedDescription)"
     }

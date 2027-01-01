@@ -4,9 +4,9 @@ import Darwin
 /// 一个被控端托管的终端会话：PTY（forkpty）+ 读循环 + 回放环 + 订阅广播。
 ///
 /// 对齐 UU 远程「终端」的模型：
-///   - 会话常驻 SnipHelper 进程，控制端断开/退出页面只 detach，不杀会话；
+///   - 会话常驻 ZaiHelper 进程，控制端断开/退出页面只 detach，不杀会话；
 ///   - 重连 attach 时把 ring buffer 里的历史输出整段回放，再接着推实时输出；
-///   - 同一次 PTY 可以同时被手机（WebSocket）和本机 `SnipHelper term attach`（Unix socket）接入，
+///   - 同一次 PTY 可以同时被手机（WebSocket）和本机 `ZaiHelper term attach`（Unix socket）接入，
 ///     任何一端敲的字都会进同一个 PTY —— 也就是「手机和电脑看到的是同一个会话」。
 final class RemoteTerminalSession {
 
@@ -62,7 +62,7 @@ final class RemoteTerminalSession {
             if !path.contains("/opt/homebrew/bin") {
                 env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:\(path)"
             }
-            env["TERM_PROGRAM"] = "SnipHelper"
+            env["TERM_PROGRAM"] = "ZaiHelper"
 
             // fork 之前把所有 C 字符串/数组准备好：fork 之后子进程只做 async-signal-safe 调用。
             let pathC = strdup(shellPath)!

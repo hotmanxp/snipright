@@ -77,7 +77,7 @@ final class RemoteInputInjector {
             // 直接声明用户活动唤醒显示器（已唤醒时也无害）；显示器休眠时直接发合成按键会被
             // loginwindow 的 _wakeForIncomingMessage 吞掉，所以固定等锁屏认证 UI 就绪（日志实测约 0.8s）再输入。
             var assertionID: IOPMAssertionID = 0
-            _ = IOPMAssertionDeclareUserActivity("SnipHelper 远程解锁唤醒显示器" as CFString, kIOPMUserActiveLocal, &assertionID)
+            _ = IOPMAssertionDeclareUserActivity("ZaiHelper 远程解锁唤醒显示器" as CFString, kIOPMUserActiveLocal, &assertionID)
             self.queue.asyncAfter(deadline: .now() + 1.4) {
                 guard RemoteScreenLock.isLocked else { completion(true); return }
                 self.performUnlock(password: password, completion: completion)

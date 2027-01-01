@@ -1,7 +1,7 @@
 import Foundation
 import Darwin
 
-/// 本机终端控制通道（Unix domain socket，0600）：给 `SnipHelper term list/new/attach/rename/kill` CLI 用。
+/// 本机终端控制通道（Unix domain socket，0600）：给 `ZaiHelper term list/new/attach/rename/kill` CLI 用。
 ///
 /// 协议：连接后发一行 JSON 请求，服务端回一行 JSON 响应；
 /// `attach` 成功后连接切到裸字节流转发（PTY 输出 → socket，socket 输入 → PTY），

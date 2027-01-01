@@ -2,7 +2,7 @@ import Foundation
 import Network
 import Security
 
-/// 远程控制被控端的数据目录：~/Library/Application Support/SnipRight/RemoteHost/
+/// 远程控制被控端的数据目录：~/Library/Application Support/ZaiHelper/RemoteHost/
 enum RemoteHostPaths {
     static var dir: URL { ConfigStore.appSupportURL.appendingPathComponent("RemoteHost", isDirectory: true) }
     static var identityP12: URL { dir.appendingPathComponent("identity.p12") }

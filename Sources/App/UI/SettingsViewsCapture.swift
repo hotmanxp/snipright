@@ -166,14 +166,14 @@ struct ShortcutsSettingsView: View {
 struct AboutSettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            SettingsPageTitle(title: "关于 SnipRight", subtitle: "一款融合 Snipaste 截图贴图与右键助手（MouseBoost Pro）的 macOS 效率应用")
+            SettingsPageTitle(title: "关于 ZaiHelper", subtitle: "知伴（zai）的电脑端服务：截图 / 右键助手 / 远程控制 / 远程终端 / 手机端应用更新")
 
             HStack(alignment: .center, spacing: 18) {
                 Image(nsImage: NSApp.applicationIconImage)
                     .resizable()
                     .frame(width: 84, height: 84)
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("SnipRight").font(.system(size: 22, weight: .bold))
+                    Text("ZaiHelper").font(.system(size: 22, weight: .bold))
                     Text("版本 1.0.0 · macOS 14.0+ · 原生 Swift / AppKit / SwiftUI")
                         .font(.system(size: 12.5))
                         .foregroundStyle(.secondary)

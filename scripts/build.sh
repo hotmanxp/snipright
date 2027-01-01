@@ -1,5 +1,5 @@
 #!/bin/bash
-# 构建 SnipHelper.app（单一 App：SnipRight 截图/右键助手 + 访达扩展 + DSH Computer Use 原生 helper）
+# 构建 ZaiHelper.app（单一 App：SnipRight 截图/右键助手 + 访达扩展 + DSH Computer Use 原生 helper）
 # 直接使用 swiftc 编译并组装 .app，不依赖 xcodebuild / Xcode 许可证。
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -19,7 +19,7 @@ if [ "$(uname -m)" = "x86_64" ]; then TARGET="x86_64-apple-macos14.0"; fi
 
 VERSION="1.0.0"
 BUILD_NUMBER="1"
-APP="build/SnipHelper.app"
+APP="build/ZaiHelper.app"
 APPEX="$APP/Contents/PlugIns/SnipRightFinder.appex"
 OBJ="build/obj"
 
@@ -31,7 +31,7 @@ mkdir -p "$APPEX/Contents/MacOS"
 echo "==> 编译 CuaNative 模块（静态库）"
 # 与 DSH cua-macos 的 native/Package.swift 对齐：Swift 6 语言模式、macOS 14+。
 # 编译为 CuaNative 模块（Main.swift 去掉 @main，暴露 CuaNativeMain.run()），
-# 由主程序 SnipHelperMain 按 `--serve` / `--ensure-shared` 参数分发。
+# 由主程序 ZaiHelperMain 按 `--serve` / `--ensure-shared` 参数分发。
 "$SWIFTC" -O -swift-version 6 -parse-as-library -target "$TARGET" -sdk "$SDK" -plugin-path "$PLUG" \
     -module-name CuaNative -emit-library -static \
     -emit-module -emit-module-path "$OBJ/CuaNative.swiftmodule" \
@@ -56,10 +56,10 @@ compile_swift() {
         -o "$output"
 }
 
-echo "==> 编译主程序 SnipHelper（含 SnipRight 功能 + CUA helper）"
-compile_swift SnipHelper "$OBJ/SnipHelper" -I "$OBJ" "$OBJ/libCuaNative.a" \
+echo "==> 编译主程序 ZaiHelper（含 SnipRight 功能 + CUA helper）"
+compile_swift ZaiHelper "$OBJ/ZaiHelper" -I "$OBJ" "$OBJ/libCuaNative.a" \
     $(find Sources/Shared Sources/App -name '*.swift')
-cp "$OBJ/SnipHelper" "$APP/Contents/MacOS/SnipHelper"
+cp "$OBJ/ZaiHelper" "$APP/Contents/MacOS/ZaiHelper"
 
 echo "==> 编译访达扩展 SnipRightFinder"
 "$SWIFTC" -O -target "$TARGET" -sdk "$SDK" -plugin-path "$PLUG" \
@@ -81,7 +81,7 @@ render_plist() {
 }
 
 echo "==> 组装 App Bundle"
-render_plist Resources/App-Info.plist "$APP/Contents/Info.plist" "SnipHelper" "com.snipright.app" "SnipHelper"
+render_plist Resources/App-Info.plist "$APP/Contents/Info.plist" "ZaiHelper" "com.snipright.app" "ZaiHelper"
 render_plist Resources/FinderExt-Info.plist "$APPEX/Contents/Info.plist" "SnipRightFinder" "com.snipright.app.finder" "SnipRightFinder"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"

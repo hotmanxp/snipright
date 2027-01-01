@@ -142,7 +142,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let image = NSImage(systemSymbolName: "camera.viewfinder", accessibilityDescription: "SnipRight")
             image?.isTemplate = true
             button.image = image
-            button.toolTip = "SnipRight 截图与右键助手"
+            button.toolTip = "ZaiHelper 电脑端服务（截图 / 右键助手 / 远程控制 / 远程终端 / 应用更新）"
         }
         let menu = NSMenu()
         menu.autoenablesItems = false
@@ -222,7 +222,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
         addCommandItem(menu, title: "选择文件(夹)…", symbol: "cursorarrow.click.2", command: .chooseFiles)
         menu.addItem(.separator())
-        let quit = NSMenuItem(title: "退出 SnipRight", action: #selector(quitApp), keyEquivalent: "q")
+        let quit = NSMenuItem(title: "退出 ZaiHelper", action: #selector(quitApp), keyEquivalent: "q")
         quit.target = self
         menu.addItem(quit)
     }
@@ -271,7 +271,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let context = makeMenuContext(config: config, selection: selection)
         MenuCommandDispatcher.shared.handler = { command in AppDelegate.shared?.run(command) }
         let builder = MenuBuilder(context: context)
-        let menu = NSMenu(title: "SnipRight")
+        let menu = NSMenu(title: "ZaiHelper")
         menu.autoenablesItems = false
         for item in builder.buildItems() { menu.addItem(item) }
         menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
@@ -306,7 +306,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: - URL Scheme
 
     private func handleURL(_ url: URL) {
-        guard url.scheme == SnipRightConstants.urlScheme else { return }
+        guard url.scheme == "zaihelper" || url.scheme == SnipRightConstants.urlScheme else { return }
         switch (url.host ?? "").lowercased() {
         case "snip": CaptureSession.shared.start()
         case "pin": PinManager.shared.pinFromClipboard()

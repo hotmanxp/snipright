@@ -7,6 +7,7 @@ struct RemoteHostSettingsView: View {
     @State private var snap = RemoteHostController.shared.snapshot()
     @State private var qrImage: NSImage?
     @State private var qrSourceURL: String?
+    @State private var updateTick = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -20,6 +21,7 @@ struct RemoteHostSettingsView: View {
             streamSection
             controlSection
             terminalSection
+            updateSection
 
             Text("参考 TailRemote 的设计思路：零框架原生被控端 + 浏览器控制端，无需安装客户端、不依赖厂商中转服务器。本实现使用 HTTPS + WebSocket（tcp:7443）承载加密画面与控制通道，所有数据只在你自己的设备之间传输。")
                 .font(.caption)
@@ -74,7 +76,7 @@ struct RemoteHostSettingsView: View {
                 }
                 Spacer()
             }
-            Text("点「去授权」后系统会弹出授权提示并打开系统设置；若列表里没有 SnipHelper，点「+」添加 /Applications/SnipHelper.app 并打开开关。授权成功后这里会自动刷新（ad-hoc 签名重新编译后需要重新授权）。")
+            Text("点「去授权」后系统会弹出授权提示并打开系统设置；若列表里没有 ZaiHelper，点「+」添加 /Applications/ZaiHelper.app 并打开开关。授权成功后这里会自动刷新（ad-hoc 签名重新编译后需要重新授权）。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -291,7 +293,7 @@ struct RemoteHostSettingsView: View {
     private var terminalSection: some View {
         SettingsSection(
             title: "远程终端",
-            footer: "对齐 UU 远程「终端」：被控端在内置 PTY 会话里直接运行 shell（不经 sshd）。手机控制端进入「远程控制 → 更多 → 终端」即可接入；本机 Terminal 执行 SnipHelper term attach <会话名> 可接入同一个会话，两处看到的是同一份输出。会话随被控端停止一起结束；锁屏时控制端需先验证系统账户密码才能新建 / 接入（只验证不解锁）。"
+            footer: "对齐 UU 远程「终端」：被控端在内置 PTY 会话里直接运行 shell（不经 sshd）。手机控制端进入「远程控制 → 更多 → 终端」即可接入；本机 Terminal 执行 ZaiHelper term attach <会话名> 可接入同一个会话，两处看到的是同一份输出。会话随被控端停止一起结束；锁屏时控制端需先验证系统账户密码才能新建 / 接入（只验证不解锁）。"
         ) {
             Toggle("允许控制端使用远程终端", isOn: $model.config.remote.allowTerminal)
             if snap.terminalSessions.isEmpty {
@@ -320,6 +322,47 @@ struct RemoteHostSettingsView: View {
                 }
             }
         }
+    }
+
+    // MARK: - 手机端更新
+
+    private var updateSection: some View {
+        let _ = updateTick
+        let pkg = AppUpdateStore.currentPackage()
+        return SettingsSection(
+            title: "手机端应用更新（lan-agent）",
+            footer: "手机端 lan-agent 启动时及「设置 → 关于 → 检查更新」会通过本服务（HTTPS \(snap.port)）检测并下载安装。发布新包：在 lan-agent 仓库执行 scripts/publish-update.sh，文件写入 ~/Library/Application Support/ZaiHelper/Update/。"
+        ) {
+            HStack(spacing: 8) {
+                Image(systemName: pkg == nil ? "shippingbox" : "checkmark.seal.fill")
+                    .foregroundStyle(pkg == nil ? Color.secondary : Color.green)
+                if let pkg {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("已发布 lan-agent \(pkg.manifest.versionName) (versionCode \(pkg.manifest.versionCode))")
+                            .font(.system(size: 13, weight: .medium))
+                        Text("\(pkg.manifest.file) · \(formatBytes(pkg.sizeBytes))" + (pkg.sha256.isEmpty ? "" : " · sha256 \(pkg.sha256.prefix(12))…"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                } else {
+                    Text("尚未发布更新包")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("刷新") { updateTick += 1; refresh() }
+                    .controlSize(.small)
+                Button("打开更新目录") {
+                    AppUpdateStore.ensureDirectory()
+                    NSWorkspace.shared.open(AppUpdateStore.directory)
+                }
+                .controlSize(.small)
+            }
+        }
+    }
+
+    private func formatBytes(_ value: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: value, countStyle: .file)
     }
 
     // MARK: - 刷新与工具

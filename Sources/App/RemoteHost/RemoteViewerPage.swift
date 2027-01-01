@@ -195,11 +195,11 @@ enum RemoteViewerPage {
     state.allowInput = allow;
     state.accessibilityGranted = granted;
     if (!allow) {
-      permText.textContent = '被控端已关闭键鼠注入，目前仅可观看画面（可在 Mac 的 SnipHelper → 偏好设置 → 远程控制 中开启「允许键鼠控制」）。';
+      permText.textContent = '被控端已关闭键鼠注入，目前仅可观看画面（可在 Mac 的 ZaiHelper → 偏好设置 → 远程控制 中开启「允许键鼠控制」）。';
       permAuthBtn.hidden = true;
       permbar.hidden = false;
     } else if (!granted) {
-      permText.textContent = '被控 Mac 还没授予「辅助功能」权限，鼠标 / 键盘暂时不可用。请在 Mac 解锁后打开 SnipHelper → 偏好设置 → 远程控制 → 点「去授权」开启 SnipHelper 的开关。';
+      permText.textContent = '被控 Mac 还没授予「辅助功能」权限，鼠标 / 键盘暂时不可用。请在 Mac 解锁后打开 ZaiHelper → 偏好设置 → 远程控制 → 点「去授权」开启 ZaiHelper 的开关。';
       permAuthBtn.hidden = false;
       permbar.hidden = false;
     } else {
@@ -210,7 +210,7 @@ enum RemoteViewerPage {
   permRetryBtn.addEventListener('click', function () { sendJSON({ type: 'permissions' }); });
   permAuthBtn.addEventListener('click', function () {
     sendJSON({ type: 'authorize-accessibility' });
-    toast('已请求被控 Mac 弹出授权提示，请在 Mac 上点「打开系统设置」并开启 SnipHelper 的开关');
+    toast('已请求被控 Mac 弹出授权提示，请在 Mac 上点「打开系统设置」并开启 ZaiHelper 的开关');
   });
 
   function sendJSON(obj) {
@@ -412,7 +412,7 @@ enum RemoteViewerPage {
         }
         break;
       case 'permission-requested':
-        if (msg.ok === false) toast('无法弹出授权提示：请确认 SnipHelper 正在运行');
+        if (msg.ok === false) toast('无法弹出授权提示：请确认 ZaiHelper 正在运行');
         break;
       case 'pong':
         state.rtt = Math.max(0, Date.now() - Number(msg.t || 0));

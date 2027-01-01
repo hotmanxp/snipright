@@ -5,7 +5,7 @@ import Darwin
 import Dispatch
 
 public enum CuaNativeMain {
-    /// Computer Use helper 入口：由 SnipHelperMain 在 `--serve` / `--ensure-shared` 参数下调用。
+    /// Computer Use helper 入口：由 ZaiHelperMain 在 `--serve` / `--ensure-shared` 参数下调用。
     @MainActor public static func run() {
         let arguments = Array(CommandLine.arguments.dropFirst())
         if arguments.first == "--serve" {
@@ -19,7 +19,7 @@ public enum CuaNativeMain {
                     withExtendedLifetime(server) { app.run() }
                 } catch {
                     do { try options.recordStartupFailure(error) }
-                    catch { fputs("SnipHelper: could not record startup failure: \(error)\n", stderr) }
+                    catch { fputs("ZaiHelper: could not record startup failure: \(error)\n", stderr) }
                     fail(error)
                 }
             } catch { fail(error) }
@@ -45,7 +45,7 @@ public enum CuaNativeMain {
                                             "message": .string(diagnostic)])
             if let data = try? JSONEncoder().encode(failure) { try? FileHandle.standardOutput.write(contentsOf: data + Data([10])) }
         }
-        if let data = "SnipHelper: \(diagnostic)\n".data(using: .utf8) { try? FileHandle.standardError.write(contentsOf: data) }
+        if let data = "ZaiHelper: \(diagnostic)\n".data(using: .utf8) { try? FileHandle.standardError.write(contentsOf: data) }
         exit(1)
     }
 }

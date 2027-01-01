@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>zh_CN</string>
 	<key>CFBundleDisplayName</key>
-	<string>SnipHelper</string>
+	<string>ZaiHelper</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIconFile</key>
@@ -48,9 +48,10 @@
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>SnipRight</string>
+			<string>ZaiHelper</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
+				<string>zaihelper</string>
 				<string>snipright</string>
 			</array>
 		</dict>

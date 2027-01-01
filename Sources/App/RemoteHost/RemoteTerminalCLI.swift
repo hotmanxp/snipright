@@ -1,8 +1,8 @@
 import Foundation
 import Darwin
 
-/// `SnipHelper term <list|new|attach|rename|kill>` 命令行入口。
-/// 通过本机 Unix domain socket（`RemoteHostPaths.termSocket`，0600）与正在运行的 SnipHelper
+/// `ZaiHelper term <list|new|attach|rename|kill>` 命令行入口。
+/// 通过本机 Unix domain socket（`RemoteHostPaths.termSocket`，0600）与正在运行的 ZaiHelper
 /// 内的 `RemoteTerminalManager` 通信，操作的是与手机控制端**同一批**被控端 PTY 会话。
 enum RemoteTerminalCLI {
 
@@ -40,7 +40,7 @@ enum RemoteTerminalCLI {
         }
         let sessions = (response["sessions"] as? [[String: Any]]) ?? []
         if sessions.isEmpty {
-            print("暂无终端会话。新建：SnipHelper term new [名称]")
+            print("暂无终端会话。新建：ZaiHelper term new [名称]")
             return
         }
         let formatter = DateFormatter()
@@ -92,12 +92,12 @@ enum RemoteTerminalCLI {
         }
         let sid = (session["sid"] as? Int) ?? 0
         let finalName = (session["name"] as? String) ?? ""
-        print("已创建会话 \(finalName)（#\(sid)）。接入：SnipHelper term attach \(finalName)")
+        print("已创建会话 \(finalName)（#\(sid)）。接入：ZaiHelper term attach \(finalName)")
     }
 
     private static func attach(_ args: [String]) {
         guard let target = args.first else {
-            fputs("用法：SnipHelper term attach <会话名|#sid>\n", stderr)
+            fputs("用法：ZaiHelper term attach <会话名|#sid>\n", stderr)
             exit(2)
         }
         let fd = connectOrExit()
@@ -138,7 +138,7 @@ enum RemoteTerminalCLI {
 
     private static func rename(_ args: [String]) {
         guard args.count >= 2 else {
-            fputs("用法：SnipHelper term rename <会话名|#sid> <新名称>\n", stderr)
+            fputs("用法：ZaiHelper term rename <会话名|#sid> <新名称>\n", stderr)
             exit(2)
         }
         let fd = connectOrExit()
@@ -158,7 +158,7 @@ enum RemoteTerminalCLI {
 
     private static func kill(_ args: [String]) {
         guard let target = args.first else {
-            fputs("用法：SnipHelper term kill <会话名|#sid>\n", stderr)
+            fputs("用法：ZaiHelper term kill <会话名|#sid>\n", stderr)
             exit(2)
         }
         let fd = connectOrExit()
@@ -303,7 +303,7 @@ enum RemoteTerminalCLI {
         }
         if rc != 0 {
             close(fd)
-            fputs("无法连接被控端终端服务（未启动？先执行 SnipHelper host start）。\n", stderr)
+            fputs("无法连接被控端终端服务（未启动？先执行 ZaiHelper host start）。\n", stderr)
             exit(1)
         }
         return fd
@@ -347,19 +347,19 @@ enum RemoteTerminalCLI {
 
     private static func printHelp() {
         print("""
-        SnipHelper 远程终端（被控端 PTY 会话，和手机控制端看到的是同一个会话）
+        ZaiHelper 远程终端（被控端 PTY 会话，和手机控制端看到的是同一个会话）
 
         用法：
-          SnipHelper term list                    列出会话
-          SnipHelper term new [名称] [--shell bash|zsh]  新建会话（默认 sessionN、zsh）
-          SnipHelper term attach <会话名|#sid>    接入会话（本机 Terminal 直接操作）
-          SnipHelper term rename <会话名|#sid> <新名称>
-          SnipHelper term kill <会话名|#sid>      终止会话
+          ZaiHelper term list                    列出会话
+          ZaiHelper term new [名称] [--shell bash|zsh]  新建会话（默认 sessionN、zsh）
+          ZaiHelper term attach <会话名|#sid>    接入会话（本机 Terminal 直接操作）
+          ZaiHelper term rename <会话名|#sid> <新名称>
+          ZaiHelper term kill <会话名|#sid>      终止会话
 
         说明：
-          · 会话跑在 SnipHelper 进程里，断开 attach 不会结束会话，重连会回放历史输出；
+          · 会话跑在 ZaiHelper 进程里，断开 attach 不会结束会话，重连会回放历史输出；
           · attach 后按 Ctrl-] 断开；窗口初始尺寸会同步给 PTY；
-          · 需先开启被控端：SnipHelper host start（偏好设置 → 远程控制 → 允许远程终端）。
+          · 需先开启被控端：ZaiHelper host start（偏好设置 → 远程控制 → 允许远程终端）。
         """)
     }
 }

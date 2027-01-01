@@ -11,7 +11,7 @@ struct LanShareSettingsView: View {
                               subtitle: "在局域网内共享文件、手机扫码用浏览器互传，或在多台 Mac 之间直接发送文件")
 
             SettingsSection(title: "共享服务",
-                            footer: "开启后，同一 Wi-Fi 下的手机或电脑可以在浏览器打开服务地址下载共享文件、上传文件；首次开启时 macOS 可能询问是否允许 SnipHelper 接受传入网络连接，请点「允许」。") {
+                            footer: "开启后，同一 Wi-Fi 下的手机或电脑可以在浏览器打开服务地址下载共享文件、上传文件；首次开启时 macOS 可能询问是否允许 ZaiHelper 接受传入网络连接，请点「允许」。") {
                 Toggle("开启局域网文件共享与传输服务", isOn: $model.config.lanShare.enabled)
                 HStack(spacing: 8) {
                     Text("设备名称")

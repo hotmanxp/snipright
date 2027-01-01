@@ -1,10 +1,18 @@
 import Foundation
 
 public enum ConfigStore {
+    /// ZaiHelper 数据目录。首次升级时从旧版 SnipRight 目录复制配置、历史与 RemoteHost 身份，
+    /// 保持用户已有配置和令牌证书不丢。
     public static var appSupportURL: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
-        return base.appendingPathComponent("SnipRight", isDirectory: true)
+        let target = base.appendingPathComponent("ZaiHelper", isDirectory: true)
+        let legacy = base.appendingPathComponent("SnipRight", isDirectory: true)
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: target.path), fm.fileExists(atPath: legacy.path) {
+            try? fm.copyItem(at: legacy, to: target)
+        }
+        return target
     }
 
     public static var configURL: URL { appSupportURL.appendingPathComponent("config.json") }
@@ -15,7 +23,7 @@ public enum ConfigStore {
     /// 主 App（非沙盒）每次保存配置时会把配置镜像到扩展容器的同一路径下，供扩展读取。
     public static var extensionContainerSupportURL: URL {
         FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Containers/\(SnipRightConstants.finderExtensionBundleID)/Data/Library/Application Support/SnipRight", isDirectory: true)
+            .appendingPathComponent("Library/Containers/\(SnipRightConstants.finderExtensionBundleID)/Data/Library/Application Support/ZaiHelper", isDirectory: true)
     }
     public static var extensionContainerConfigURL: URL {
         extensionContainerSupportURL.appendingPathComponent("config.json")

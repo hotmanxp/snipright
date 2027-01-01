@@ -14,6 +14,16 @@ struct RemoteHTTPResponse {
     let status: Int
     let headers: [String: String]
     let body: Data
+    let fileURL: URL?
+    let fileSize: Int64?
+
+    init(status: Int, headers: [String: String], body: Data = Data(), fileURL: URL? = nil, fileSize: Int64? = nil) {
+        self.status = status
+        self.headers = headers
+        self.body = body
+        self.fileURL = fileURL
+        self.fileSize = fileSize
+    }
 
     static func json(_ object: Any, status: Int = 200) -> RemoteHTTPResponse {
         let data = (try? JSONSerialization.data(withJSONObject: object, options: [])) ?? Data("{}".utf8)
@@ -44,15 +54,35 @@ struct RemoteHTTPResponse {
         RemoteHTTPResponse(status: status, headers: ["Cache-Control": "no-store"], body: Data())
     }
 
-    func serialized() -> Data {
+    /// 以流式发送磁盘文件（APK 更新包体积较大，不一次性读进内存）。
+    static func file(url: URL, contentType: String, downloadName: String? = nil, extraHeaders: [String: String] = [:]) -> RemoteHTTPResponse? {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let size = (attrs[.size] as? NSNumber)?.int64Value, size > 0 else { return nil }
+        var all = extraHeaders
+        all["Content-Type"] = contentType
+        all["Cache-Control"] = "no-store"
+        all["X-Content-Type-Options"] = "nosniff"
+        if let downloadName {
+            let escaped = downloadName.replacingOccurrences(of: "\"", with: "")
+            all["Content-Disposition"] = "attachment; filename=\"\(escaped)\""
+        }
+        return RemoteHTTPResponse(status: 200, headers: all, fileURL: url, fileSize: size)
+    }
+
+    func serializedHead() -> Data {
         var head = "HTTP/1.1 \(status) \(Self.reason(for: status))\r\n"
         var all = headers
-        all["Content-Length"] = "\(body.count)"
+        let length: Int64 = fileURL != nil ? (fileSize ?? 0) : Int64(body.count)
+        all["Content-Length"] = "\(length)"
         all["Connection"] = "close"
         if all["Content-Type"] == nil { all["Content-Type"] = "application/octet-stream" }
         for (key, value) in all { head += "\(key): \(value)\r\n" }
         head += "\r\n"
-        return Data(head.utf8) + body
+        return Data(head.utf8)
+    }
+
+    func serialized() -> Data {
+        serializedHead() + body
     }
 
     private static func reason(for status: Int) -> String {
@@ -434,11 +464,69 @@ final class RemoteHTTPConnection {
     private func sendAndClose(_ response: RemoteHTTPResponse) {
         guard state != .closed else { return }
         state = .closed
+        if let fileURL = response.fileURL {
+            sendFileAndClose(response, fileURL: fileURL)
+            return
+        }
         let data = response.serialized()
         connection.send(content: data, completion: .contentProcessed { [weak self] _ in
             guard let self else { return }
             self.connection.cancel()
             self.server?.connectionDidClose(self)
+        })
+    }
+
+    private func sendFileAndClose(_ response: RemoteHTTPResponse, fileURL: URL) {
+        guard let handle = try? FileHandle(forReadingFrom: fileURL) else {
+            let fallback = RemoteHTTPResponse.text("Not Found", status: 404).serialized()
+            connection.send(content: fallback, completion: .contentProcessed { [weak self] _ in
+                guard let self else { return }
+                self.connection.cancel()
+                self.server?.connectionDidClose(self)
+            })
+            return
+        }
+        let head = response.serializedHead()
+        connection.send(content: head, completion: .contentProcessed { [weak self] error in
+            guard let self else { try? handle.close(); return }
+            if error != nil {
+                try? handle.close()
+                self.connection.cancel()
+                self.server?.connectionDidClose(self)
+                return
+            }
+            self.pumpFile(handle: handle)
+        })
+    }
+
+    private func pumpFile(handle: FileHandle) {
+        let chunk: Data
+        do {
+            chunk = try handle.read(upToCount: 256 * 1024) ?? Data()
+        } catch {
+            try? handle.close()
+            connection.cancel()
+            server?.connectionDidClose(self)
+            return
+        }
+        if chunk.isEmpty {
+            try? handle.close()
+            connection.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { [weak self] _ in
+                guard let self else { return }
+                self.connection.cancel()
+                self.server?.connectionDidClose(self)
+            })
+            return
+        }
+        connection.send(content: chunk, completion: .contentProcessed { [weak self] error in
+            guard let self else { try? handle.close(); return }
+            if error != nil {
+                try? handle.close()
+                self.connection.cancel()
+                self.server?.connectionDidClose(self)
+                return
+            }
+            self.pumpFile(handle: handle)
         })
     }
 

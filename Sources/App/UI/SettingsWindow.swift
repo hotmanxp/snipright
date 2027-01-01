@@ -57,7 +57,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 920, height: 640),
                              styleMask: [.titled, .closable, .miniaturizable, .resizable],
                              backing: .buffered, defer: false)
-            w.title = "SnipRight 偏好设置"
+            w.title = "ZaiHelper 偏好设置"
             w.contentViewController = controller
             w.isReleasedWhenClosed = false
             w.minSize = NSSize(width: 840, height: 560)
@@ -143,7 +143,7 @@ struct SettingsRootView: View {
             HStack(spacing: 7) {
                 Image(systemName: "camera.viewfinder")
                     .foregroundStyle(Color.accentColor)
-                Text("SnipRight 1.0.0")
+                Text("ZaiHelper 1.0.0")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

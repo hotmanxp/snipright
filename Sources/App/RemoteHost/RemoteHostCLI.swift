@@ -1,9 +1,9 @@
 import Foundation
 import AppKit
 
-/// `SnipHelper host <start|stop|status|url|open>` 命令行入口。
-/// 与正在运行的 SnipHelper（菜单栏 App）通过 DistributedNotificationCenter 通信，状态来自
-/// ~/Library/Application Support/SnipRight/RemoteHost/state.json。
+/// `ZaiHelper host <start|stop|status|url|open>` 命令行入口。
+/// 与正在运行的 ZaiHelper（菜单栏 App）通过 DistributedNotificationCenter 通信，状态来自
+/// ~/Library/Application Support/ZaiHelper/RemoteHost/state.json。
 enum RemoteHostCLI {
     static func run(_ args: [String]) {
         let command = (args.first ?? "status").lowercased()
@@ -59,7 +59,7 @@ enum RemoteHostCLI {
         if let state = readState(), let error = state["lastError"] as? String, !error.isEmpty {
             fputs("启动失败：\(error)\n", stderr)
         } else {
-            fputs("已发送启动请求，但被控端尚未就绪。请打开 SnipHelper「偏好设置 → 远程控制」查看状态。\n", stderr)
+            fputs("已发送启动请求，但被控端尚未就绪。请打开 ZaiHelper「偏好设置 → 远程控制」查看状态。\n", stderr)
         }
         exit(1)
     }
@@ -81,7 +81,7 @@ enum RemoteHostCLI {
     private static func printStatus() {
         guard let state = readState() else {
             print("被控端未运行（尚未启动过，或状态文件不存在）。")
-            print("启动：SnipHelper host start")
+            print("启动：ZaiHelper host start")
             return
         }
         let updatedAt = (state["updatedAt"] as? Double) ?? 0
@@ -105,7 +105,7 @@ enum RemoteHostCLI {
     }
 
     private static func openSettings() {
-        if let url = URL(string: "snipright://remote") {
+        if let url = URL(string: "zaihelper://remote") {
             NSWorkspace.shared.open(url)
         }
     }
@@ -160,17 +160,17 @@ enum RemoteHostCLI {
 
     private static func printHelp() {
         print("""
-        SnipHelper 远程控制被控端（SnipRight Remote Host）
+        ZaiHelper 远程控制被控端（SnipRight Remote Host）
 
         用法：
-          SnipHelper host start      开启被控端服务（如 App 未运行会自动以 --remote-start 启动）
-          SnipHelper host stop       关闭被控端服务
-          SnipHelper host status     查看运行状态、权限、连接数与访问地址
-          SnipHelper host url        仅输出访问地址
-          SnipHelper host open       打开 SnipHelper「偏好设置 → 远程控制」页面（显示二维码）
-          SnipHelper host authorize 弹出「辅助功能（键鼠控制）」授权提示并打开系统设置
-          SnipHelper host authorize-screen 弹出「屏幕录制」授权提示并打开系统设置
-          SnipHelper term list|new|attach|rename|kill  被控端远程终端会话管理（详见 SnipHelper term help）
+          ZaiHelper host start      开启被控端服务（如 App 未运行会自动以 --remote-start 启动）
+          ZaiHelper host stop       关闭被控端服务
+          ZaiHelper host status     查看运行状态、权限、连接数与访问地址
+          ZaiHelper host url        仅输出访问地址
+          ZaiHelper host open       打开 ZaiHelper「偏好设置 → 远程控制」页面（显示二维码）
+          ZaiHelper host authorize 弹出「辅助功能（键鼠控制）」授权提示并打开系统设置
+          ZaiHelper host authorize-screen 弹出「屏幕录制」授权提示并打开系统设置
+          ZaiHelper term list|new|attach|rename|kill  被控端远程终端会话管理（详见 ZaiHelper term help）
 
         说明：
           · 默认监听 tcp:7443（HTTPS + WebSocket），浏览器打开地址或扫码即可控制；
