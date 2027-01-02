@@ -67,7 +67,8 @@ final class RemoteInputInjector {
                 down.post(tap: .cghidEventTap)
             }
             if let up = CGEvent(keyboardEventSource: source, virtualKey: 12, keyDown: false) {
-                up.flags = flags
+                // keyUp 必须清零 flags，否则合成修饰键会残留到后续鼠标事件（Ctrl+点击会变成右键）。
+                up.flags = []
                 up.post(tap: .cghidEventTap)
             }
         }
@@ -124,10 +125,12 @@ final class RemoteInputInjector {
         let source = CGEventSource(stateID: .hidSystemState)
         let units: [UniChar] = [0x000D]
         if let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true) {
+            down.flags = []
             down.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
             down.post(tap: .cghidEventTap)
         }
         if let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false) {
+            up.flags = []
             up.post(tap: .cghidEventTap)
         }
     }
@@ -142,6 +145,7 @@ final class RemoteInputInjector {
 
     private static func postKey(_ keyCode: CGKeyCode, down: Bool, source: CGEventSource?) {
         guard let event = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: down) else { return }
+        event.flags = []
         event.post(tap: .cghidEventTap)
     }
 
@@ -164,6 +168,8 @@ final class RemoteInputInjector {
             let wheel1 = Int32(max(-4000, min(4000, -dy)))
             let wheel2 = Int32(max(-4000, min(4000, -dx)))
             guard let event = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: wheel1, wheel2: wheel2, wheel3: 0) else { return }
+            // 避免残留 Ctrl 让滚轮变成「缩放」手势。
+            event.flags = []
             event.post(tap: .cghidEventTap)
             return
         }
@@ -229,6 +235,9 @@ final class RemoteInputInjector {
 
     private func post(sender: CGEventSource?, type: CGEventType, point: CGPoint, button: CGMouseButton) {
         guard let event = CGEvent(mouseEventSource: sender, mouseType: type, mouseCursorPosition: point, mouseButton: button) else { return }
+        // CGEvent 会继承当前会话残留的修饰键（例如上一条合成快捷键的 Ctrl/Fn），
+        // Ctrl+左键会被 macOS 当成右键点击；鼠标事件显式清空 flags。
+        event.flags = []
         event.post(tap: .cghidEventTap)
     }
 
@@ -241,7 +250,9 @@ final class RemoteInputInjector {
         let isDown = action == "down"
         let source = CGEventSource(stateID: .hidSystemState)
         guard let event = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: isDown) else { return }
-        event.flags = flags(from: message["modifiers"] as? [String: Any], code: code)
+        // 只有 keyDown 携带修饰键；keyUp 必须清空 flags，否则合成的 Ctrl/Fn 会滞留在
+        // 会话事件状态里，后续左键点击会继承 Ctrl 变成 macOS 的右键点击。
+        event.flags = isDown ? flags(from: message["modifiers"] as? [String: Any], code: code) : []
         event.post(tap: .cghidEventTap)
     }
 
@@ -277,10 +288,12 @@ final class RemoteInputInjector {
             if end < units.count, units[end - 1] >= 0xD800, units[end - 1] <= 0xDBFF, end - index > 1 { end -= 1 }
             let chunk = Array(units[index..<end])
             if let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true) {
+                down.flags = []
                 down.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: chunk)
                 down.post(tap: .cghidEventTap)
             }
             if let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false) {
+                up.flags = []
                 up.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: chunk)
                 up.post(tap: .cghidEventTap)
             }
