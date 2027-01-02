@@ -346,6 +346,9 @@ final class RemoteHTTPConnection {
     private var buffer = Data()
     private var state: State = .http
     private var ws: RemoteWSConnection?
+    private var awaitingPeerClose = false
+    private var peerClosed = false
+    private var closeTimer: DispatchWorkItem?
 
     init(connection: NWConnection, queue: DispatchQueue, remoteIP: String?, server: RemoteHTTPServer) {
         self.connection = connection
@@ -469,21 +472,37 @@ final class RemoteHTTPConnection {
             return
         }
         let data = response.serialized()
-        connection.send(content: data, completion: .contentProcessed { [weak self] _ in
-            guard let self else { return }
-            self.connection.cancel()
-            self.server?.connectionDidClose(self)
-        })
+        connection.send(
+            content: data,
+            contentContext: .finalMessage,
+            isComplete: true,
+            completion: .contentProcessed { [weak self] error in
+                guard let self else { return }
+                if error != nil {
+                    self.abortAndClose()
+                } else {
+                    self.awaitPeerCloseThenCancel()
+                }
+            }
+        )
     }
 
     private func sendFileAndClose(_ response: RemoteHTTPResponse, fileURL: URL) {
         guard let handle = try? FileHandle(forReadingFrom: fileURL) else {
             let fallback = RemoteHTTPResponse.text("Not Found", status: 404).serialized()
-            connection.send(content: fallback, completion: .contentProcessed { [weak self] _ in
-                guard let self else { return }
-                self.connection.cancel()
-                self.server?.connectionDidClose(self)
-            })
+            connection.send(
+                content: fallback,
+                contentContext: .finalMessage,
+                isComplete: true,
+                completion: .contentProcessed { [weak self] error in
+                    guard let self else { return }
+                    if error != nil {
+                        self.abortAndClose()
+                    } else {
+                        self.awaitPeerCloseThenCancel()
+                    }
+                }
+            )
             return
         }
         let head = response.serializedHead()
@@ -491,8 +510,7 @@ final class RemoteHTTPConnection {
             guard let self else { try? handle.close(); return }
             if error != nil {
                 try? handle.close()
-                self.connection.cancel()
-                self.server?.connectionDidClose(self)
+                self.abortAndClose()
                 return
             }
             self.pumpFile(handle: handle)
@@ -511,33 +529,75 @@ final class RemoteHTTPConnection {
         }
         if chunk.isEmpty {
             try? handle.close()
-            connection.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { [weak self] _ in
-                guard let self else { return }
-                self.connection.cancel()
-                self.server?.connectionDidClose(self)
-            })
+            connection.send(
+                content: nil,
+                contentContext: .finalMessage,
+                isComplete: true,
+                completion: .contentProcessed { [weak self] error in
+                    guard let self else { return }
+                    if error != nil {
+                        self.abortAndClose()
+                    } else {
+                        self.awaitPeerCloseThenCancel()
+                    }
+                }
+            )
             return
         }
         connection.send(content: chunk, completion: .contentProcessed { [weak self] error in
             guard let self else { try? handle.close(); return }
             if error != nil {
                 try? handle.close()
-                self.connection.cancel()
-                self.server?.connectionDidClose(self)
+                self.abortAndClose()
                 return
             }
             self.pumpFile(handle: handle)
         })
     }
 
-    private func closeTransport() {
-        if state != .closed {
-            state = .closed
-            ws?.transportClosed()
-            connection.cancel()
-            server?.connectionDidClose(self)
-        } else {
-            server?.connectionDidClose(self)
+    /// 写端已通过 `.finalMessage` 发出 FIN 后，等对端读完响应主动关连接再 cancel。
+    ///
+    /// 不能在 send 的 `.contentProcessed` 回调里立刻 `connection.cancel()`：
+    /// `NWConnection.cancel()` 是 best-effort 的硬关闭，会丢掉内核/协议栈里还没
+    /// 发出去的尾部数据。43MB 的 APK 在 Wi-Fi 限速下载时实测偶发缺 80KB 左右，
+    /// 手机 OkHttp 侧报的就是 `unexpected end of stream`。
+    /// 对端 5 秒内不关连接时用定时器兜底 cancel，避免连接泄漏。
+    private func awaitPeerCloseThenCancel() {
+        if peerClosed {
+            abortAndClose()
+            return
         }
+        awaitingPeerClose = true
+        let work = DispatchWorkItem { [weak self] in
+            self?.abortAndClose()
+        }
+        closeTimer = work
+        queue.asyncAfter(deadline: .now() + 5, execute: work)
+    }
+
+    private func abortAndClose() {
+        closeTimer?.cancel()
+        closeTimer = nil
+        awaitingPeerClose = false
+        connection.cancel()
+        server?.connectionDidClose(self)
+    }
+
+    private func closeTransport() {
+        if awaitingPeerClose {
+            // 对端读完响应后关了连接，这时再 cancel 是安全的。
+            abortAndClose()
+            return
+        }
+        // state == .closed 表示响应还在发送中，交给 send 回调收尾（成功→等对端关闭，
+        // 失败→abortAndClose），这里不能提前取消或把 handler 摘掉。
+        guard state != .closed else {
+            peerClosed = true
+            return
+        }
+        state = .closed
+        ws?.transportClosed()
+        connection.cancel()
+        server?.connectionDidClose(self)
     }
 }
