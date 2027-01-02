@@ -432,6 +432,38 @@ public struct RemoteHostConfig: Codable, Equatable {
     }
 }
 
+// MARK: - 转码服务（VT-FRC 视频插帧控制台）
+
+public struct TranscodeConfig: Codable, Equatable {
+    /// 是否由 ZaiHelper 随应用启动并托管该服务（默认开启）
+    public var enabled = true
+    /// HTTP 服务端口（默认 8780，与 lan-agent「视频插帧控制台」一致）
+    public var port = 8780
+    /// vt-ui 目录（内含 serve.py；留空回落 ~/soft/vt-ui）
+    public var directory = "~/soft/vt-ui"
+
+    public init() {}
+
+    enum CodingKeys: String, CodingKey {
+        case enabled, port, directory
+    }
+
+    /// 容错解码：旧版本 config.json 缺少新增字段时回退默认值
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = TranscodeConfig()
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? d.enabled
+        port = try c.decodeIfPresent(Int.self, forKey: .port) ?? d.port
+        directory = try c.decodeIfPresent(String.self, forKey: .directory) ?? d.directory
+    }
+
+    public mutating func clamp() {
+        if port < 1024 || port > 65535 { port = 8780 }
+        let trimmed = directory.trimmingCharacters(in: .whitespacesAndNewlines)
+        directory = trimmed.isEmpty ? "~/soft/vt-ui" : trimmed
+    }
+}
+
 // MARK: - 总配置
 
 public struct AppConfig: Codable, Equatable {
@@ -447,12 +479,13 @@ public struct AppConfig: Codable, Equatable {
     public var hotkeys = HotkeyConfig()
 public var lanShare = LanShareConfig()
     public var remote = RemoteHostConfig()
+    public var transcode = TranscodeConfig()
 
     public init() {}
 
     enum CodingKeys: String, CodingKey {
         case general, menu, templates, commonFolders, commonApps, scripts
-        case editors, terminals, capture, hotkeys, lanShare, remote
+        case editors, terminals, capture, hotkeys, lanShare, remote, transcode
     }
 
     /// 容错解码：旧版本 config.json 缺少新增字段时回退到默认值，避免整份配置被重置
@@ -471,6 +504,7 @@ public var lanShare = LanShareConfig()
         hotkeys = try container.decodeIfPresent(HotkeyConfig.self, forKey: .hotkeys) ?? HotkeyConfig()
         lanShare = try container.decodeIfPresent(LanShareConfig.self, forKey: .lanShare) ?? LanShareConfig()
         remote = try container.decodeIfPresent(RemoteHostConfig.self, forKey: .remote) ?? RemoteHostConfig()
+        transcode = try container.decodeIfPresent(TranscodeConfig.self, forKey: .transcode) ?? TranscodeConfig()
     }
 
     public static func makeDefault() -> AppConfig {
@@ -487,6 +521,7 @@ public var lanShare = LanShareConfig()
 
     public mutating func normalize() {
         remote.clamp()
+        transcode.clamp()
         var seen = Set<String>()
         let editorKeys = editors.map { "editor:\($0.id)" }
         let terminalKeys = terminals.map { "terminal:\($0.id)" }

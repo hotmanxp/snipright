@@ -83,6 +83,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         RemoteHostController.shared.shutdown()
+        TranscodeServiceManager.shared.shutdown()
         if let distributedObserver {
             DistributedNotificationCenter.default().removeObserver(distributedObserver)
         }
@@ -110,6 +111,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         applyActivationPolicy()
         LanShareManager.shared.applyConfig(config.lanShare)
         RemoteHostController.shared.applyConfig(config.remote)
+        TranscodeServiceManager.shared.applyConfig(config.transcode)
         HotKeyManager.shared.updateHotkeys(config.hotkeys, handlers: [
             .snip: { CaptureSession.shared.start() },
             .pin: { PinManager.shared.pinFromClipboard() },
@@ -194,6 +196,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         remoteQR.target = self
         remoteQR.image = NSImage.symbol("qrcode", size: 14, color: .labelColor)
         menu.addItem(remoteQR)
+        menu.addItem(.separator())
+        let transcode = TranscodeServiceManager.shared
+        let transcodeTitle: String
+        switch transcode.state {
+        case .running(let port, _, let external):
+            transcodeTitle = external ? "转码服务：运行中（端口 \(port)，外部启动）" : "转码服务：运行中（端口 \(port)）"
+        case .starting:
+            transcodeTitle = "转码服务：启动中…"
+        case .failed:
+            transcodeTitle = config.transcode.enabled ? "转码服务：启动异常（点按重试）" : "转码服务：已关闭"
+        case .stopped:
+            transcodeTitle = "转码服务：已关闭"
+        }
+        let transcodeItem = NSMenuItem(title: transcodeTitle, action: #selector(toggleTranscodeService), keyEquivalent: "")
+        transcodeItem.target = self
+        transcodeItem.image = NSImage.symbol("film", size: 14, color: .labelColor)
+        menu.addItem(transcodeItem)
+        if transcode.isRunning {
+            let openTranscode = NSMenuItem(title: "打开视频插帧控制台…", action: #selector(openTranscodeConsole), keyEquivalent: "")
+            openTranscode.target = self
+            openTranscode.image = NSImage.symbol("play.rectangle", size: 14, color: .labelColor)
+            menu.addItem(openTranscode)
+        }
         menu.addItem(.separator())
         addCommandItem(menu, title: "偏好设置…", symbol: "gearshape", shortcut: "⌘,", command: .showSettings)
         menu.addItem(.separator())
@@ -301,6 +326,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func showRemoteHostSettings() {
         SettingsWindowController.shared.show(tab: .remoteHost)
+    }
+
+    @objc private func toggleTranscodeService() {
+        let model = ConfigModel.shared
+        if model.config.transcode.enabled, case .failed = TranscodeServiceManager.shared.state {
+            TranscodeServiceManager.shared.retry()
+            return
+        }
+        model.mutate { $0.transcode.enabled.toggle() }
+    }
+
+    @objc private func openTranscodeConsole() {
+        if let url = TranscodeServiceManager.shared.localConsoleURL {
+            NSWorkspace.shared.open(url)
+        }
     }
 
     // MARK: - URL Scheme
