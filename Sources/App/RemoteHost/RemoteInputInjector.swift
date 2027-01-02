@@ -57,6 +57,22 @@ final class RemoteInputInjector {
         queue.async { self.typeUnicode(text) }
     }
 
+    /// 发送锁屏快捷键 Ctrl + Cmd + Q（用于「远程结束后，被控端锁屏」策略）。
+    func lockScreen() {
+        queue.async {
+            let source = CGEventSource(stateID: .hidSystemState)
+            let flags: CGEventFlags = [.maskControl, .maskCommand]
+            if let down = CGEvent(keyboardEventSource: source, virtualKey: 12, keyDown: true) {
+                down.flags = flags
+                down.post(tap: .cghidEventTap)
+            }
+            if let up = CGEvent(keyboardEventSource: source, virtualKey: 12, keyDown: false) {
+                up.flags = flags
+                up.post(tap: .cghidEventTap)
+            }
+        }
+    }
+
     /// 重置按下状态（会话断开时调用，避免鼠标键“卡住”）。
     func resetPressed() {
         queue.async { self.pressedButton = nil }

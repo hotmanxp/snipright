@@ -217,7 +217,9 @@ struct RemoteHostSettingsView: View {
                 Picker("", selection: $model.config.remote.maxFrameRate) {
                     Text("30 fps").tag(30)
                     Text("60 fps").tag(60)
+                    Text("90 fps").tag(90)
                     Text("120 fps").tag(120)
+                    Text("144 fps").tag(144)
                 }
                 .labelsHidden()
                 .frame(width: 120)

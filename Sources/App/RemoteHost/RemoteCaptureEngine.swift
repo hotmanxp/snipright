@@ -27,6 +27,7 @@ final class RemoteCaptureEngine: NSObject, SCStreamDelegate, SCStreamOutput {
     private var currentMode: RemoteStreamMode = .maxxing
     private var outputSize: (width: Int, height: Int) = (0, 0)
     private var running = false
+    private var bitrateOverride: Int?
 
     var isRunning: Bool {
         stateLock.lock(); defer { stateLock.unlock() }
@@ -45,28 +46,30 @@ final class RemoteCaptureEngine: NSObject, SCStreamDelegate, SCStreamOutput {
 
     // MARK: - 启动 / 停止
 
-    func start(displayID: CGDirectDisplayID?, config: RemoteHostConfig, mode: RemoteStreamMode, completion: @escaping (Result<Void, Error>) -> Void) {
+    func start(displayID: CGDirectDisplayID?, config: RemoteHostConfig, mode: RemoteStreamMode, bitrateOverride: Int? = nil, completion: @escaping (Result<Void, Error>) -> Void) {
         stop()
         stateLock.lock()
         generation &+= 1
         let gen = generation
         currentMode = mode
+        self.bitrateOverride = bitrateOverride
         stateLock.unlock()
 
         Task { [weak self] in
             guard let self else { return }
             do {
                 let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-                self.beginStream(generation: gen, displays: content.displays, displayID: displayID, config: config, mode: mode, completion: completion)
+                self.beginStream(generation: gen, displays: content.displays, displayID: displayID, config: config, mode: mode, bitrateOverride: bitrateOverride, completion: completion)
             } catch {
                 completion(.failure(error))
             }
         }
     }
 
-    private func beginStream(generation gen: UInt64, displays: [SCDisplay], displayID: CGDirectDisplayID?, config: RemoteHostConfig, mode: RemoteStreamMode, completion: @escaping (Result<Void, Error>) -> Void) {
+    private func beginStream(generation gen: UInt64, displays: [SCDisplay], displayID: CGDirectDisplayID?, config: RemoteHostConfig, mode: RemoteStreamMode, bitrateOverride _: Int?, completion: @escaping (Result<Void, Error>) -> Void) {
         stateLock.lock()
         let stillCurrent = gen == generation
+        let latestBitrateOverride = self.bitrateOverride
         stateLock.unlock()
         guard stillCurrent else { completion(.failure(RemoteHostError("已取消"))) ; return }
         guard !displays.isEmpty else {
@@ -84,7 +87,8 @@ final class RemoteCaptureEngine: NSObject, SCStreamDelegate, SCStreamOutput {
         let width = max(2, Int((Double(nativeW) * scale).rounded() / 2) * 2)
         let height = max(2, Int((Double(nativeH) * scale).rounded() / 2) * 2)
         let fps = config.maxFrameRate
-        let bitrate = RemoteVideoEncoder.bitrate(width: width, height: height, fps: fps, mode: mode)
+        let autoBitrate = RemoteVideoEncoder.bitrate(width: width, height: height, fps: fps, mode: mode)
+        let bitrate = latestBitrateOverride ?? autoBitrate
         guard let encoder = RemoteVideoEncoder(width: width, height: height, fps: fps, codec: config.codec, bitrate: bitrate) else {
             completion(.failure(RemoteHostError("无法创建 \(config.codec == .hevc ? "HEVC" : "H.264") 视频编码器")))
             return
@@ -169,6 +173,7 @@ final class RemoteCaptureEngine: NSObject, SCStreamDelegate, SCStreamOutput {
         encoder = nil
         running = false
         outputSize = (0, 0)
+        bitrateOverride = nil
         stateLock.unlock()
         oldEncoder?.invalidate()
         if let oldStream {
@@ -191,10 +196,24 @@ final class RemoteCaptureEngine: NSObject, SCStreamDelegate, SCStreamOutput {
         currentMode = mode
         let current = encoder
         let size = outputSize
+        let override = bitrateOverride
         stateLock.unlock()
         guard let current, size.width > 0, size.height > 0 else { return }
-        let bps = RemoteVideoEncoder.bitrate(width: size.width, height: size.height, fps: current.fps, mode: mode)
+        let bps = override ?? RemoteVideoEncoder.bitrate(width: size.width, height: size.height, fps: current.fps, mode: mode)
         current.updateBitrate(bps)
+    }
+
+    /// 控制端指定的码率上限（bps；nil 表示按分辨率/帧率/模式自动计算）。
+    func setBitrateOverride(_ bps: Int?) {
+        stateLock.lock()
+        bitrateOverride = bps
+        let current = encoder
+        let size = outputSize
+        let mode = currentMode
+        stateLock.unlock()
+        guard let current, size.width > 0, size.height > 0 else { return }
+        let effective = bps ?? RemoteVideoEncoder.bitrate(width: size.width, height: size.height, fps: current.fps, mode: mode)
+        current.updateBitrate(effective)
     }
 
     private func isCurrent(generation gen: UInt64) -> Bool {

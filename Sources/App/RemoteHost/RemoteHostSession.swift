@@ -117,6 +117,22 @@ final class RemoteHostSession {
             if let raw = object["mode"] as? String, let mode = RemoteStreamMode(rawValue: raw) {
                 controller.setMode(mode)
             }
+        case "stream-config":
+            controller.applyStreamConfig(
+                fps: (object["fps"] as? NSNumber)?.intValue,
+                maxDimension: (object["maxDimension"] as? NSNumber)?.intValue,
+                bitrate: (object["bitrate"] as? NSNumber)?.intValue
+            )
+        case "host-policy":
+            controller.applyHostPolicy(
+                lockOnEnd: (object["lockOnEnd"] as? Bool) ?? false,
+                muteHost: (object["muteHost"] as? Bool) ?? false
+            )
+        case "set-muted":
+            if let muted = object["muted"] as? Bool {
+                controller.setHostMuted(muted)
+                ws.sendJSON(["type": "mute-state", "muted": controller.isHostMuted()])
+            }
         case "request-keyframe":
             controller.requestKeyframeFromClient()
         case "select-display":

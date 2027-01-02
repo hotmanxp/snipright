@@ -81,6 +81,14 @@ final class RemoteHostController {
     private var _sessions: [UUID: RemoteHostSession] = [:]
     private var _videoConfig: RemoteVideoConfigPayload?
     private var _mode: RemoteStreamMode = .maxxing
+    private var _clientFrameRateOverride: Int?
+    private var _clientMaxDimensionOverride: Int?
+    private var _clientBitrateOverride: Int?
+    private var _pendingStreamRestart = false
+    private var _policyLockOnEnd = false
+    private var _policyMuteHost = false
+    private var _mutedByController = false
+    private var _mutedOriginalState = false
     private var _selectedDisplayID: CGDirectDisplayID = CGMainDisplayID()
     private var _displays: [RemoteDisplayDescriptor] = []
     private var _stats = RemoteStatsCounter()
@@ -438,6 +446,7 @@ final class RemoteHostController {
         capture.stop()
         stopTimers()
         injector.resetPressed()
+        resetRemoteSessionState(lockAfterEnd: false)
         writeStateFile()
         notifyState()
     }
@@ -457,6 +466,7 @@ final class RemoteHostController {
         stopTimers()
         for session in sessions { session.close(code: 1012, reason: "server restart") }
         closeTerminalConnections()
+        resetRemoteSessionState(lockAfterEnd: false)
         server.stop()
         if wasRunning {
             lock.lock()
@@ -501,6 +511,7 @@ final class RemoteHostController {
         server.stop()
         stopRemoteSessionKeepAwake()
         injector.resetPressed()
+        resetRemoteSessionState(lockAfterEnd: false)
         if removeState {
             try? FileManager.default.removeItem(at: RemoteHostPaths.stateFile)
         }
@@ -807,6 +818,17 @@ final class RemoteHostController {
             return item
         }
         pendingStop?.cancel()
+        // 新控制端会话从被控端默认配置开始，等待客户端通过 stream-config / host-policy 下发偏好
+        let isFirstSession = lock.withLock { () -> Bool in
+            guard _sessions.count == 1 else { return false }
+            _clientFrameRateOverride = nil
+            _clientMaxDimensionOverride = nil
+            _clientBitrateOverride = nil
+            _pendingStreamRestart = false
+            _policyLockOnEnd = false
+            return true
+        }
+        _ = isFirstSession
         startRemoteSessionKeepAwake()
         startCaptureIfNeeded()
         writeStateFile()
@@ -836,6 +858,7 @@ final class RemoteHostController {
                     self._stats.kbps = 0
                     self.lock.unlock()
                     self.injector.resetPressed()
+                    self.resetRemoteSessionState(lockAfterEnd: true)
                     self.notifyState()
                     self.writeStateFile()
                 }
@@ -859,6 +882,7 @@ final class RemoteHostController {
             "allowInput": allowInput(),
             "accessibilityGranted": AXIsProcessTrusted(),
             "locked": RemoteScreenLock.isLocked,
+            "muted": isHostMuted(),
             "selectedDisplayID": snap.selectedDisplayID.map { Int($0) } ?? 0,
             "displays": snap.displays.map {
                 ["id": Int($0.id), "name": $0.name, "width": $0.width, "height": $0.height, "isMain": $0.isMain] as [String: Any]
@@ -917,14 +941,15 @@ final class RemoteHostController {
             return
         }
         _captureStarting = true
-        let cfg = _config
+        let cfg = effectiveCaptureConfigLocked()
         let mode = _mode
+        let bitrateOverride = _clientBitrateOverride
         lock.unlock()
-        beginCapture(config: cfg, displayID: displayID, mode: mode)
+        beginCapture(config: cfg, displayID: displayID, mode: mode, bitrateOverride: bitrateOverride)
     }
 
-    private func beginCapture(config cfg: RemoteHostConfig, displayID: CGDirectDisplayID, mode: RemoteStreamMode) {
-        capture.start(displayID: displayID, config: cfg, mode: mode) { [weak self] result in
+    private func beginCapture(config cfg: RemoteHostConfig, displayID: CGDirectDisplayID, mode: RemoteStreamMode, bitrateOverride: Int?) {
+        capture.start(displayID: displayID, config: cfg, mode: mode, bitrateOverride: bitrateOverride) { [weak self] result in
             guard let self else { return }
             self.lock.lock()
             self._captureStarting = false
@@ -941,9 +966,22 @@ final class RemoteHostController {
                 self._lastError = nil
                 self.lock.unlock()
                 self.injector.setDisplay(actualDisplayID)
+                let pendingRestart = self.lock.withLock { () -> Bool in
+                    let pending = self._pendingStreamRestart
+                    self._pendingStreamRestart = false
+                    return pending
+                }
+                if pendingRestart {
+                    // 采集启动期间收到新的 fps / 分辨率配置：按最新配置再重启一次
+                    self.restartCapture()
+                    return
+                }
                 self.notifyState()
                 self.writeStateFile()
             case .failure(let error):
+                self.lock.lock()
+                self._pendingStreamRestart = false
+                self.lock.unlock()
                 if let hostError = error as? RemoteHostError, hostError.message == "已取消" { return }
                 let message = self.describeCaptureError(error)
                 self.setLastError(message)
@@ -960,17 +998,20 @@ final class RemoteHostController {
         _captureRecoveryWorkItem?.cancel()
         _captureRecoveryWorkItem = nil
         let running = _running
-        let cfg = _config
+        guard running else {
+            lock.unlock()
+            return
+        }
+        let cfg = effectiveCaptureConfigLocked()
         let displayID = _selectedDisplayID
         let mode = _mode
-        lock.unlock()
-        guard running else { return }
-        capture.stop()
-        lock.lock()
+        let bitrateOverride = _clientBitrateOverride
         _videoConfig = nil
         _captureStarting = true
+        _pendingStreamRestart = false
         lock.unlock()
-        beginCapture(config: cfg, displayID: displayID, mode: mode)
+        capture.stop()
+        beginCapture(config: cfg, displayID: displayID, mode: mode, bitrateOverride: bitrateOverride)
     }
 
     /// 重新枚举显示器（显示器休眠/唤醒、插拔、改分辨率后 SCDisplay ID 可能变化），
@@ -1168,6 +1209,147 @@ final class RemoteHostController {
         lock.unlock()
         capture.updateMode(mode)
         notifyState()
+    }
+
+    // MARK: - 控制端会话级画面参数 / 会话策略（UU 控制端）
+
+    /// 不含控制端覆盖的原始配置副本。
+    private func captureConfigLocked(fpsOverride: Int?, dimensionOverride: Int?) -> RemoteHostConfig {
+        var cfg = _config
+        if let fpsOverride { cfg.maxFrameRate = fpsOverride }
+        if let dimensionOverride { cfg.maxDimension = dimensionOverride }
+        return cfg
+    }
+
+    /// 当前生效的采集配置（被控端配置 + 控制端会话覆盖）。
+    private func effectiveCaptureConfigLocked() -> RemoteHostConfig {
+        captureConfigLocked(fpsOverride: _clientFrameRateOverride, dimensionOverride: _clientMaxDimensionOverride)
+    }
+
+    /// 控制端下发 stream-config：fps / 分辨率长边上限 / 码率(bps，0=自动)。
+    /// fps 或分辨率变化时重启采集；仅码率变化时直接更新编码器码率。
+    func applyStreamConfig(fps: Int?, maxDimension: Int?, bitrate: Int?) {
+        let allowedFPS = [30, 60, 90, 120, 144]
+        let allowedDimensions = [1280, 1920, 2560, 3840]
+        lock.lock()
+        let oldFps = _clientFrameRateOverride
+        let oldDim = _clientMaxDimensionOverride
+        let oldBitrate = _clientBitrateOverride
+        if let fps, fps > 0 {
+            _clientFrameRateOverride = allowedFPS.contains(fps) ? fps : 60
+        } else {
+            _clientFrameRateOverride = nil
+        }
+        if let maxDimension, maxDimension > 0 {
+            _clientMaxDimensionOverride = allowedDimensions.contains(maxDimension) ? maxDimension : 2560
+        } else {
+            _clientMaxDimensionOverride = nil
+        }
+        if let bitrate, bitrate > 0 {
+            _clientBitrateOverride = min(max(bitrate, 500_000), 60_000_000)
+        } else {
+            _clientBitrateOverride = nil
+        }
+        let oldCfg = captureConfigLocked(fpsOverride: oldFps, dimensionOverride: oldDim)
+        let newCfg = effectiveCaptureConfigLocked()
+        let dimsChanged = oldCfg.maxFrameRate != newCfg.maxFrameRate || oldCfg.maxDimension != newCfg.maxDimension
+        let bitrateChanged = oldBitrate != _clientBitrateOverride
+        let running = _running
+        let hasClients = !_sessions.isEmpty
+        let starting = _captureStarting
+        if dimsChanged && running && hasClients && starting {
+            _pendingStreamRestart = true
+        }
+        let newBitrateOverride = _clientBitrateOverride
+        lock.unlock()
+        guard running, hasClients else { return }
+        if dimsChanged {
+            if starting {
+                // 采集正在启动，等 beginCapture 成功后按最新配置重启（_pendingStreamRestart）
+                return
+            }
+            restartCapture()
+        } else if bitrateChanged {
+            capture.setBitrateOverride(newBitrateOverride)
+        }
+    }
+
+    /// 控制端下发 host-policy：远程结束后是否锁屏、远程期间是否静音被控端。
+    func applyHostPolicy(lockOnEnd: Bool, muteHost: Bool) {
+        lock.lock()
+        _policyLockOnEnd = lockOnEnd
+        if muteHost {
+            if !_mutedByController {
+                let original = RemoteSystemAudio.isMuted()
+                _mutedOriginalState = original
+                _mutedByController = true
+                if !original {
+                    RemoteSystemAudio.setMuted(true)
+                }
+            }
+            _policyMuteHost = true
+        } else {
+            _policyMuteHost = false
+            if _mutedByController {
+                let original = _mutedOriginalState
+                _mutedByController = false
+                _mutedOriginalState = false
+                RemoteSystemAudio.setMuted(original)
+            }
+        }
+        lock.unlock()
+        broadcastMuteState()
+    }
+
+    /// 控制端手动切换「声音」快捷键：直接设置被控端静音状态，并接管此前的策略静音恢复逻辑。
+    func setHostMuted(_ muted: Bool) {
+        RemoteSystemAudio.setMuted(muted)
+        lock.lock()
+        if _mutedByController {
+            _mutedByController = false
+            _mutedOriginalState = false
+            _policyMuteHost = false
+        }
+        lock.unlock()
+        broadcastMuteState()
+    }
+
+    func isHostMuted() -> Bool {
+        RemoteSystemAudio.isMuted()
+    }
+
+    func broadcastMuteState() {
+        let muted = RemoteSystemAudio.isMuted()
+        lock.lock()
+        let sessions = Array(_sessions.values)
+        lock.unlock()
+        for session in sessions {
+            session.sendJSON(["type": "mute-state", "muted": muted])
+        }
+    }
+
+    /// 清理控制端会话级状态：重置 fps/分辨率/码率覆盖；按需恢复被控端原静音状态；
+    /// lockAfterEnd 为 true 且客户端开启了「远程结束后锁屏」时发送锁屏快捷键。
+    private func resetRemoteSessionState(lockAfterEnd: Bool) {
+        lock.lock()
+        _clientFrameRateOverride = nil
+        _clientMaxDimensionOverride = nil
+        _clientBitrateOverride = nil
+        _pendingStreamRestart = false
+        let shouldLock = lockAfterEnd && _policyLockOnEnd
+        _policyLockOnEnd = false
+        _policyMuteHost = false
+        let restoreMute = _mutedByController
+        let originalMute = _mutedOriginalState
+        _mutedByController = false
+        _mutedOriginalState = false
+        lock.unlock()
+        if restoreMute {
+            RemoteSystemAudio.setMuted(originalMute)
+        }
+        if shouldLock && !RemoteScreenLock.isLocked {
+            injector.lockScreen()
+        }
     }
 
     func allowInput() -> Bool {

@@ -380,7 +380,7 @@ public struct RemoteHostConfig: Codable, Equatable {
     public var port = 7443
     /// 视频编码器：H.264 兼容性最好；HEVC 在 Apple Silicon 上体积更小
     public var codec: RemoteVideoCodec = .h264
-    /// 帧率上限：30 / 60 / 120
+    /// 帧率上限：30 / 60 / 90 / 120 / 144
     public var maxFrameRate = 60
     /// 画面长边上限（像素）：1280 / 1920 / 2560 / 3840
     public var maxDimension = 2560
@@ -427,7 +427,7 @@ public struct RemoteHostConfig: Codable, Equatable {
 
     public mutating func clamp() {
         if port < 1024 || port > 65535 { port = 7443 }
-        if ![30, 60, 120].contains(maxFrameRate) { maxFrameRate = 60 }
+        if ![30, 60, 90, 120, 144].contains(maxFrameRate) { maxFrameRate = 60 }
         if ![1280, 1920, 2560, 3840].contains(maxDimension) { maxDimension = 2560 }
     }
 }
