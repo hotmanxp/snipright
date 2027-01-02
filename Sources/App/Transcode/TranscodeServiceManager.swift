@@ -26,6 +26,7 @@ final class TranscodeServiceManager: ObservableObject {
     private var logHandle: FileHandle?
     private var startPollItem: DispatchWorkItem?
     private var restartItem: DispatchWorkItem?
+    private var externalWatchItem: DispatchWorkItem?
     private var restartAttempts = 0
     private var isShuttingDown = false
 
@@ -122,6 +123,7 @@ final class TranscodeServiceManager: ObservableObject {
                     self.restartAttempts = 0
                     self.updateLocalURLs(port: port)
                     self.state = .running(port: port, pid: nil, external: true)
+                    self.scheduleExternalWatch(port: port)
                 } else {
                     self.state = .failed("端口 \(port) 已被其他程序占用，请修改转码服务端口")
                 }
@@ -214,9 +216,29 @@ final class TranscodeServiceManager: ObservableObject {
         }
     }
 
+    /// 外部已启动的实例如果中途退出，ZaiHelper 接手自己拉起一份，保证服务一直可用。
+    private func scheduleExternalWatch(port: Int) {
+        externalWatchItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            guard case .running(let activePort, nil, true) = self.state, activePort == port else { return }
+            guard self.config.enabled, !self.isShuttingDown else { return }
+            if Self.isPortOpen(port) {
+                self.scheduleExternalWatch(port: port)
+            } else {
+                self.state = .starting
+                self.startService()
+            }
+        }
+        externalWatchItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: item)
+    }
+
     private func stopCurrentProcess() {
         startPollItem?.cancel()
         startPollItem = nil
+        externalWatchItem?.cancel()
+        externalWatchItem = nil
         let old = process
         process = nil
         closeLogHandle()
