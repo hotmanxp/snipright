@@ -83,6 +83,7 @@ final class RemoteHostController {
     private var _mode: RemoteStreamMode = .maxxing
     private var _clientFrameRateOverride: Int?
     private var _clientMaxDimensionOverride: Int?
+    private var _clientCodecOverride: RemoteVideoCodec?
     private var _clientBitrateOverride: Int?
     private var _pendingStreamRestart = false
     private var _policyLockOnEnd = false
@@ -167,7 +168,7 @@ final class RemoteHostController {
         let mode = _mode
         let displayID = _selectedDisplayID
         let displays = _displays
-        let configuredCodec = _config.codec
+        let configuredCodec = _clientCodecOverride ?? _config.codec
         let allowTerminal = _config.allowTerminal
         lock.unlock()
         let terminalSnapshots: [RemoteTerminalSnapshot] = terminals.listSnapshots().map { d in
@@ -824,6 +825,7 @@ final class RemoteHostController {
             _clientFrameRateOverride = nil
             _clientMaxDimensionOverride = nil
             _clientBitrateOverride = nil
+            _clientCodecOverride = nil
             _pendingStreamRestart = false
             _policyLockOnEnd = false
             return true
@@ -1214,27 +1216,29 @@ final class RemoteHostController {
     // MARK: - 控制端会话级画面参数 / 会话策略（UU 控制端）
 
     /// 不含控制端覆盖的原始配置副本。
-    private func captureConfigLocked(fpsOverride: Int?, dimensionOverride: Int?) -> RemoteHostConfig {
+    private func captureConfigLocked(fpsOverride: Int?, dimensionOverride: Int?, codecOverride: RemoteVideoCodec? = nil) -> RemoteHostConfig {
         var cfg = _config
         if let fpsOverride { cfg.maxFrameRate = fpsOverride }
         if let dimensionOverride { cfg.maxDimension = dimensionOverride }
+        if let codecOverride { cfg.codec = codecOverride }
         return cfg
     }
 
     /// 当前生效的采集配置（被控端配置 + 控制端会话覆盖）。
     private func effectiveCaptureConfigLocked() -> RemoteHostConfig {
-        captureConfigLocked(fpsOverride: _clientFrameRateOverride, dimensionOverride: _clientMaxDimensionOverride)
+        captureConfigLocked(fpsOverride: _clientFrameRateOverride, dimensionOverride: _clientMaxDimensionOverride, codecOverride: _clientCodecOverride)
     }
 
-    /// 控制端下发 stream-config：fps / 分辨率长边上限 / 码率(bps，0=自动)。
-    /// fps 或分辨率变化时重启采集；仅码率变化时直接更新编码器码率。
-    func applyStreamConfig(fps: Int?, maxDimension: Int?, bitrate: Int?) {
+    /// 控制端下发 stream-config：fps / 分辨率长边上限 / 码率(bps，0=自动) / 视频编码器。
+    /// fps、分辨率或编码器变化时重启采集；仅码率变化时直接更新编码器码率。
+    func applyStreamConfig(fps: Int?, maxDimension: Int?, bitrate: Int?, codec: String? = nil) {
         let allowedFPS = [30, 60, 90, 120, 144]
         let allowedDimensions = [1280, 1920, 2560, 3840]
         lock.lock()
         let oldFps = _clientFrameRateOverride
         let oldDim = _clientMaxDimensionOverride
         let oldBitrate = _clientBitrateOverride
+        let oldCodec = _clientCodecOverride
         if let fps, fps > 0 {
             _clientFrameRateOverride = allowedFPS.contains(fps) ? fps : 60
         } else {
@@ -1250,20 +1254,29 @@ final class RemoteHostController {
         } else {
             _clientBitrateOverride = nil
         }
-        let oldCfg = captureConfigLocked(fpsOverride: oldFps, dimensionOverride: oldDim)
+        if let codec {
+            switch codec.lowercased() {
+            case "hevc", "h265", "h.265": _clientCodecOverride = .hevc
+            case "h264", "avc", "h.264": _clientCodecOverride = .h264
+            default: break
+            }
+        }
+        let oldCfg = captureConfigLocked(fpsOverride: oldFps, dimensionOverride: oldDim, codecOverride: oldCodec)
         let newCfg = effectiveCaptureConfigLocked()
-        let dimsChanged = oldCfg.maxFrameRate != newCfg.maxFrameRate || oldCfg.maxDimension != newCfg.maxDimension
+        let streamChanged = oldCfg.maxFrameRate != newCfg.maxFrameRate
+            || oldCfg.maxDimension != newCfg.maxDimension
+            || oldCfg.codec != newCfg.codec
         let bitrateChanged = oldBitrate != _clientBitrateOverride
         let running = _running
         let hasClients = !_sessions.isEmpty
         let starting = _captureStarting
-        if dimsChanged && running && hasClients && starting {
+        if streamChanged && running && hasClients && starting {
             _pendingStreamRestart = true
         }
         let newBitrateOverride = _clientBitrateOverride
         lock.unlock()
         guard running, hasClients else { return }
-        if dimsChanged {
+        if streamChanged {
             if starting {
                 // 采集正在启动，等 beginCapture 成功后按最新配置重启（_pendingStreamRestart）
                 return
@@ -1335,6 +1348,7 @@ final class RemoteHostController {
         _clientFrameRateOverride = nil
         _clientMaxDimensionOverride = nil
         _clientBitrateOverride = nil
+        _clientCodecOverride = nil
         _pendingStreamRestart = false
         let shouldLock = lockAfterEnd && _policyLockOnEnd
         _policyLockOnEnd = false

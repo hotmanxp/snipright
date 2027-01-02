@@ -121,7 +121,8 @@ final class RemoteHostSession {
             controller.applyStreamConfig(
                 fps: (object["fps"] as? NSNumber)?.intValue,
                 maxDimension: (object["maxDimension"] as? NSNumber)?.intValue,
-                bitrate: (object["bitrate"] as? NSNumber)?.intValue
+                bitrate: (object["bitrate"] as? NSNumber)?.intValue,
+                codec: object["codec"] as? String
             )
         case "host-policy":
             controller.applyHostPolicy(

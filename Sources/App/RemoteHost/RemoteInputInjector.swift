@@ -241,18 +241,30 @@ final class RemoteInputInjector {
         let isDown = action == "down"
         let source = CGEventSource(stateID: .hidSystemState)
         guard let event = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: isDown) else { return }
-        event.flags = flags(from: message["modifiers"] as? [String: Any])
+        event.flags = flags(from: message["modifiers"] as? [String: Any], code: code)
         event.post(tap: .cghidEventTap)
     }
 
-    private func flags(from modifiers: [String: Any]?) -> CGEventFlags {
+    private func flags(from modifiers: [String: Any]?, code: String) -> CGEventFlags {
         var flags: CGEventFlags = []
         if (modifiers?["shift"] as? Bool) == true { flags.insert(.maskShift) }
         if (modifiers?["ctrl"] as? Bool) == true { flags.insert(.maskControl) }
         if (modifiers?["alt"] as? Bool) == true { flags.insert(.maskAlternate) }
         if (modifiers?["meta"] as? Bool) == true { flags.insert(.maskCommand) }
+        if (modifiers?["fn"] as? Bool) == true { flags.insert(.maskSecondaryFn) }
+        // 真实 macOS 键盘的方向键 / 功能键事件自带 Function 标记；CGEvent 合成事件默认不带，
+        // 缺了它 Ctrl+Up（调度中心）、Fn+F11（显示桌面）等系统快捷键不会触发。
+        if Self.arrowKeys.contains(code) {
+            flags.insert(.maskSecondaryFn)
+            flags.insert(.maskNumericPad)
+        } else if Self.functionKeys.contains(code) {
+            flags.insert(.maskSecondaryFn)
+        }
         return flags
     }
+
+    private static let arrowKeys: Set<String> = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]
+    private static let functionKeys: Set<String> = Set((1...20).map { "F\($0)" })
 
     private func typeUnicode(_ text: String) {
         guard !text.isEmpty else { return }
