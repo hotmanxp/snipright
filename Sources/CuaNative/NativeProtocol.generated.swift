@@ -36,6 +36,7 @@ enum NativeProtocol {
         "takeWindowActivity": ["readKey"],
         "toggleMouse": ["appHandle", "direction", "mouseButton", "useSystemInput", "windowId"],
         "typeText": ["appHandle", "text", "windowId"],
+        "unlockScreen": ["password"],
     ]
     static let stringEnums: [String: [String: Set<String>]] = [
         "click": ["modifiers": ["alt", "command", "control", "ctrl", "fn", "option", "shift", "win"], "mouseButton": ["left", "middle", "right"]],

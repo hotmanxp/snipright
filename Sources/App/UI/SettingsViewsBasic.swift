@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
+import CuaNative
 
 enum FinderExtHelper {
     static var extensionPath: String {
@@ -67,6 +68,8 @@ struct GeneralSettingsView: View {
     @EnvironmentObject var model: ConfigModel
     @State private var extRegistered = FinderExtHelper.isRegistered
     @State private var extEnabled = FinderExtHelper.isEnabled
+    @State private var unlockPassword = ""
+    @State private var hasUnlockPassword = CuaUnlockStore.hasPassword
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -87,6 +90,44 @@ struct GeneralSettingsView: View {
                 Toggle("操作完成后显示顶部提示", isOn: $model.config.general.showToasts)
                 Toggle("新建文件后自动打开", isOn: $model.config.general.openAfterCreate)
                 Toggle("启用快速右键菜单快捷键", isOn: $model.config.general.enableQuickMenu)
+            }
+
+            SettingsSection(
+                title: "Agent 电脑操控（Computer Use）",
+                footer: "Agent 遇到锁屏时可通过 cua.unlockScreen() 调用 ZaiHelper 自动输入这里的 macOS 登录密码并解锁。密码仅保存在本机 ~/Library/Application Support/ZaiHelper/ComputerUse/unlock-password（权限 600），不会写入导出的配置、日志或工具上下文。留空 / 清除后 Agent 遇到锁屏只会提示你手动解锁。"
+            ) {
+                HStack(spacing: 8) {
+                    SecureField("macOS 登录密码", text: $unlockPassword)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 240)
+                    Button("保存") {
+                        if unlockPassword.isEmpty {
+                            CuaUnlockStore.clearPassword()
+                            hasUnlockPassword = false
+                            Toast.show("已清除 Agent 屏幕解锁密码")
+                        } else {
+                            CuaUnlockStore.savePassword(unlockPassword)
+                            hasUnlockPassword = CuaUnlockStore.hasPassword
+                            Toast.show(hasUnlockPassword ? "已保存 Agent 屏幕解锁密码" : "保存失败")
+                        }
+                    }
+                    if hasUnlockPassword {
+                        Button("清除", role: .destructive) {
+                            CuaUnlockStore.clearPassword()
+                            unlockPassword = ""
+                            hasUnlockPassword = false
+                            Toast.show("已清除 Agent 屏幕解锁密码")
+                        }
+                    }
+                    Spacer()
+                }
+                HStack(spacing: 6) {
+                    Image(systemName: hasUnlockPassword ? "checkmark.circle.fill" : "info.circle")
+                        .foregroundStyle(hasUnlockPassword ? Color.green : Color.secondary)
+                    Text(hasUnlockPassword ? "已设置屏幕解锁密码" : "未设置屏幕解锁密码")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.secondary)
+                }
             }
 
             SettingsSection(title: "访达右键扩展", footer: """
@@ -160,6 +201,8 @@ struct GeneralSettingsView: View {
         .onAppear {
             extRegistered = FinderExtHelper.isRegistered
             extEnabled = FinderExtHelper.isEnabled
+            hasUnlockPassword = CuaUnlockStore.hasPassword
+            if let saved = CuaUnlockStore.loadPassword() { unlockPassword = saved }
         }
     }
 

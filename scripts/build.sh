@@ -38,7 +38,7 @@ echo "==> 编译 CuaNative 模块（静态库）"
     $(find Sources/CuaNative -name '*.swift') \
     -framework AppKit -framework ApplicationServices -framework Carbon -framework CoreFoundation \
     -framework CoreGraphics -framework CryptoKit -framework ImageIO -framework ScreenCaptureKit \
-    -framework Security -framework UniformTypeIdentifiers \
+    -framework Security -framework UniformTypeIdentifiers -framework IOKit \
     -o "$OBJ/libCuaNative.a"
 
 compile_swift() {
@@ -51,7 +51,7 @@ compile_swift() {
         -framework ServiceManagement -framework CryptoKit -framework UniformTypeIdentifiers \
         -framework Network -framework CoreImage \
         -framework QuickLookThumbnailing -framework ApplicationServices -framework CoreFoundation \
-        -framework CoreGraphics -framework ImageIO -framework Security \
+        -framework CoreGraphics -framework ImageIO -framework Security -framework IOKit \
         -framework VideoToolbox -framework CoreMedia -framework CoreVideo \
         -o "$output"
 }

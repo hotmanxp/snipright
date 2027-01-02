@@ -253,6 +253,10 @@ struct AXReadDelivery {
     private func execute(_ request: NativeRequest, params: RequestParameters, deadline: ContinuousClock.Instant, trace: ScreenshotTrace?,
                          outside: @escaping OperationPrepare.Outside) async throws -> JSONValue {
         try cancellation.check()
+        if request.method == "unlockScreen" {
+            let password = try params.optionalString("password") ?? CuaUnlockStore.loadPassword() ?? ""
+            return await CuaScreenUnlocker.shared.unlock(password: password)
+        }
         if request.method == "getHeldInputs" {
             return try scheduler.heldInputs.held(connection: connectionID)
         }
